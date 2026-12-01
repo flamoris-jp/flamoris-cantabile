@@ -247,9 +247,12 @@ class VisibleVstEditor {
         if(queue.empty())return;
         auto e=queue.front();queue.pop_front();
         if(e.focused){
-            HWND focused=GetFocus();
-            if(!owns(focused)||GetAncestor(focused,GA_ROOT)!=input_window){focused=hit(input_window,1,1);SetFocus(focused);}
-            e.hwnd=(!e.down&&e.key&&held.contains(e.key))?held[e.key]:focused;
+            if(!e.down&&e.key&&held.contains(e.key))e.hwnd=held[e.key];
+            else{
+                HWND focused=GetFocus();
+                if(!owns(focused)||GetAncestor(focused,GA_ROOT)!=input_window){focused=hit(input_window,1,1);SetFocus(focused);}
+                e.hwnd=focused;
+            }
         }
         const bool release_event=e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP;
         if(release_event&&!owns(e.hwnd)){
@@ -275,6 +278,13 @@ class VisibleVstEditor {
             if(mouse_held.contains(WM_MBUTTONDOWN))e.wparam|=MK_MBUTTON;
         }
         // Window messages only: no global SendInput, cursor move, clipboard or foreground takeover.
+        if(e.message==WM_KEYDOWN||e.message==WM_SYSKEYDOWN){
+            HWND top=GetAncestor(e.hwnd,GA_ROOT);wchar_t name[32]{};GetClassNameW(top,name,32);
+            if(std::wstring(name)==L"#32770"){
+                MSG message{};message.hwnd=e.hwnd;message.message=e.message;message.wParam=e.wparam;message.lParam=e.lparam;
+                if(IsDialogMessageW(top,&message))return; // Native dialog Tab, Enter and Escape routing.
+            }
+        }
         SendMessageW(e.hwnd,e.message,e.wparam,e.lparam);
         if(e.message==WM_KEYDOWN||e.message==WM_SYSKEYDOWN){MSG message{};message.hwnd=e.hwnd;message.message=e.message;message.wParam=e.wparam;message.lParam=e.lparam;TranslateMessage(&message);}
     }

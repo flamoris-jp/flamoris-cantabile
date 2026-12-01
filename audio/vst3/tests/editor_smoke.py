@@ -50,7 +50,7 @@ def main(worker, plugin):
             def input_to(w, actions):
                 value = command("input", window_id=w["window_id"], geometry=w["geometry"], actions=actions)
                 assert value["ok"], value
-                wait(lambda: status()["pending_inputs"] == 0)
+                wait(lambda: command("describe")["pending_inputs"] == 0)
                 return value
             try:
                 wait(status)
