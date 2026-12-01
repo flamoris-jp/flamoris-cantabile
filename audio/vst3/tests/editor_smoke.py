@@ -35,7 +35,7 @@ def main(worker, plugin):
             def status():
                 if process.poll() is not None:
                     raise AssertionError((process.returncode, (root / "worker.out").read_text(), (root / "worker.err").read_text()))
-                return json.loads((root / "status.json").read_text())
+                return wait(lambda: json.loads((root / "status.json").read_text()), seconds=2)
             def command(op, **fields):
                 nonlocal sequence
                 sequence += 1
