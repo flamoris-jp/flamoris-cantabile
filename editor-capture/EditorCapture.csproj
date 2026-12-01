@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>cantabile-editor-capture</AssemblyName>
+    <CaptureSource Condition="'$(CaptureSource)' == ''">$(MSBuildThisFileDirectory)../.deps/capture</CaptureSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CaptureSource)/src/Flamoris.Capture.Windows/Flamoris.Capture.Windows.csproj" />
+  </ItemGroup>
+</Project>

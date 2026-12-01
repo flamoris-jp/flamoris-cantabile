@@ -27,6 +27,12 @@ and human review remain separate evidence; commercial-instrument acceptance is p
 
 The development host also supports [VST3 output capture and sound-specific performance declarations](docs/VST3_PERFORMANCE.md): asynchronous MIDI capture, explicit append to a new native track, operator-selected standard preset ingress, and sourced MIDI/parameter declarations. SDK fixture acceptance is separate from commercial library and deployed Hub acceptance.
 
+An opt-in [persistent Windows VST3 editor](docs/VST3_EDITOR.md) adds scoped mouse,
+key and Unicode input, FLAMORIS Capture screenshots of the editor and owned
+popups, explicit native state commit and same-instance MIDI capture. This hosts
+the vendor's own GUI; the Cantabile score GUI remains separate. Commercial
+instrument and actual workstation screenshot acceptance remain pending.
+
 Windows users can use the [GitHub CLI update launcher](audio/vst3/CantabileClient-Update.cmd)
 to fetch the latest successful main Windows build without manually downloading
 ZIPs. See [authentication, update selection and fallback behavior](audio/vst3/README.md#updating-on-windows-without-manually-downloading-zips).

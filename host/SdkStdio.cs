@@ -69,7 +69,10 @@ internal static class SdkStdio
     private static CallToolResult ToWire(McpResult result)
     {
         var value = result.Error is { } code ? JsonSerializer.SerializeToElement(new { error = new { code } }) : result.Value ?? JsonSerializer.SerializeToElement(new { });
-        return new() { IsError = result.IsError, StructuredContent = value, Content = [new TextContentBlock { Text = value.GetRawText() }] };
+        List<ContentBlock> content = [new TextContentBlock { Text = value.GetRawText() }];
+        if (!result.IsError && result.Image is { } image)
+            content.Add(new ImageContentBlock { MimeType = image.MimeType, Data = image.Bytes });
+        return new() { IsError = result.IsError, StructuredContent = value, Content = content };
     }
     // Bounds JSON-lines before the SDK parses an untrusted client frame. No custom JSON-RPC implementation.
     private sealed class BoundedInput(Stream inner, int maximum) : Stream

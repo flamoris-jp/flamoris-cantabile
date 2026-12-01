@@ -60,6 +60,7 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2
       - run: dotnet build host/Flamoris.Cantabile.Host.csproj -c Release
+      - run: dotnet run --project tests/editor-host/EditorHost.Tests.csproj -c Release
       - name: MCP and workspace integration tests
         env:
           CANTABILE_CORE_LIBRARY: ${{ github.workspace }}/build/libcantabile_core.so
@@ -84,7 +85,7 @@ jobs:
         run: |
           docker run --rm --network none --entrypoint /app/cantabile-cli cantabile:ci --version
           docker run --rm --network none --entrypoint /app/cantabile-host cantabile:ci catalog --workspace /tmp/catalog > /tmp/packaged-tools.json
-          python3 -c 'import json; assert len(json.load(open("/tmp/packaged-tools.json"))) == 41'
+          python3 -c 'import json; assert len(json.load(open("/tmp/packaged-tools.json"))) == 48'
       - name: Verify actual packaged offline synthesis
         run: |
           sudo apt-get update && sudo apt-get install -y timgm6mb-soundfont

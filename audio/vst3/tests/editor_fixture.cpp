@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+// Original synthetic editor/parameter/MIDI-output fixture. Never packaged as an instrument.
+#include "public.sdk/source/vst/vstaudioeffect.h"
+#include "public.sdk/source/vst/vsteditcontroller.h"
+#include "public.sdk/source/main/pluginfactory.h"
+#include "public.sdk/source/common/pluginview.h"
+#include "base/source/fstreamer.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstevents.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
+#include <string>
+#define NOMINMAX
+#include <windows.h>
+using namespace Steinberg;using namespace Steinberg::Vst;
+namespace{
+const FUID processor_id(0xD34D2222,0xFBE04019,0xB0503951,0xFEDC4321);
+const FUID controller_id(0xD34D2223,0xFBE04019,0xB0503951,0xFEDC4321);
+class Processor final:public AudioEffect{
+    double value=0;int sent=0;
+public:
+    Processor(){setControllerClass(controller_id);}
+    static FUnknown* create(void*){return static_cast<IAudioProcessor*>(new Processor);}
+    tresult PLUGIN_API initialize(FUnknown* context)override{
+        auto r=AudioEffect::initialize(context);if(r==kResultOk){addAudioOutput(STR16("Main"),SpeakerArr::kStereo);addEventInput(STR16("In"));addEventOutput(STR16("Out"));}return r;
+    }
+    tresult PLUGIN_API getState(IBStream* s)override{IBStreamer stream(s,kLittleEndian);return stream.writeDouble(value)?kResultOk:kResultFalse;}
+    tresult PLUGIN_API setState(IBStream* s)override{IBStreamer stream(s,kLittleEndian);return stream.readDouble(value)?kResultOk:kResultFalse;}
+    tresult PLUGIN_API process(ProcessData& data)override{
+        if(data.inputParameterChanges)for(int32 n=0;n<data.inputParameterChanges->getParameterCount();++n){
+            auto q=data.inputParameterChanges->getParameterData(n);int32 offset=0;double v=0;
+            if(q&&q->getParameterId()==100&&q->getPointCount()>0&&q->getPoint(q->getPointCount()-1,offset,v)==kResultOk)value=v;
+        }
+        if(!data.processContext||!(data.processContext->state&ProcessContext::kPlaying)){sent=0;return kResultOk;}
+        if(value>0&&data.outputEvents&&sent<2&&data.numSamples>0){
+            Event e{};e.busIndex=0;e.sampleOffset=0;e.type=sent==0?Event::kNoteOnEvent:Event::kNoteOffEvent;
+            if(sent==0){e.noteOn.channel=0;e.noteOn.pitch=60;e.noteOn.velocity=0.8f;e.noteOn.noteId=7;}
+            else{e.noteOff.channel=0;e.noteOff.pitch=60;e.noteOff.velocity=0.0f;e.noteOff.noteId=7;}
+            data.outputEvents->addEvent(e);++sent;
+        }
+        return kResultOk;
+    }
+};
+class Controller;
+class View final:public CPluginView{
+    Controller& controller;HWND child{},edit{},foreign{};
+    static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
+public:
+    explicit View(Controller& c):controller(c){rect={0,0,400,220};}
+    tresult PLUGIN_API isPlatformTypeSupported(FIDString t)override{return std::string(t)==kPlatformTypeHWND?kResultTrue:kResultFalse;}
+    tresult PLUGIN_API attached(void* parent,FIDString type)override;
+    tresult PLUGIN_API removed()override{if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);return CPluginView::removed();}
+};
+class Controller final:public EditController{
+public:
+    static FUnknown* create(void*){return static_cast<IEditController*>(new Controller);}
+    tresult PLUGIN_API initialize(FUnknown* c)override{auto r=EditController::initialize(c);if(r==kResultOk)parameters.addParameter(STR16("Generated"),nullptr,0,0,ParameterInfo::kCanAutomate,100);return r;}
+    tresult PLUGIN_API setComponentState(IBStream* s)override{IBStreamer stream(s,kLittleEndian);double v=0;if(!stream.readDouble(v))return kResultFalse;setParamNormalized(100,v);return kResultOk;}
+    IPlugView* PLUGIN_API createView(FIDString name)override{return std::string(name)==ViewType::kEditor?new View(*this):nullptr;}
+    void generate(){beginEdit(100);setParamNormalized(100,0.75);performEdit(100,0.75);endEdit(100);}
+};
+tresult View::attached(void* parent,FIDString type){
+    auto r=CPluginView::attached(parent,type);if(r!=kResultOk)return r;
+    WNDCLASSW wc{};wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=proc;wc.lpszClassName=L"CantabileEditorFixture";
+    RegisterClassW(&wc);
+    child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,0,0,400,220,static_cast<HWND>(parent),nullptr,wc.hInstance,this);
+    edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,250,30,child,reinterpret_cast<HMENU>(11),wc.hInstance,nullptr);
+    CreateWindowExW(0,L"BUTTON",L"Generate",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,60,140,35,child,reinterpret_cast<HMENU>(12),wc.hInstance,nullptr);
+    // Same-process unrelated top-level window must never become a target.
+    foreign=CreateWindowExW(0,L"STATIC",L"Unrelated fixture window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
+    return child?kResultOk:kResultFalse;
+}
+LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_NCCREATE)SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+    auto self=reinterpret_cast<View*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if(self){
+        if(msg==WM_KEYDOWN&&wp==VK_F5){self->controller.generate();return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F6){MessageBoxW(GetAncestor(hwnd,GA_ROOT),L"Owned synthetic popup",L"Fixture",MB_OKCANCEL);return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F8){HWND top=GetAncestor(hwnd,GA_ROOT);RECT r{};GetWindowRect(top,&r);SetWindowPos(top,nullptr,r.left+20,r.top+20,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);return 0;}
+        if(msg==WM_COMMAND&&LOWORD(wp)==12&&HIWORD(wp)==BN_CLICKED){self->controller.generate();return 0;}
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+}
+BEGIN_FACTORY_DEF("FLAMORIS synthetic fixtures","https://github.com/flamoris-jp/flamoris-cantabile","")
+DEF_CLASS2(INLINE_UID_FROM_FUID(processor_id),PClassInfo::kManyInstances,kVstAudioEffectClass,"Editor contract fixture",Vst::kDistributable,"Instrument","1.0.0",kVstVersionString,Processor::create)
+DEF_CLASS2(INLINE_UID_FROM_FUID(controller_id),PClassInfo::kManyInstances,kVstComponentControllerClass,"Editor fixture controller",0,"","1.0.0",kVstVersionString,Controller::create)
+END_FACTORY

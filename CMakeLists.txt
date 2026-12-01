@@ -36,6 +36,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/audio/CMakeLists.txt")
 endif()
 
 if(BUILD_TESTING)
+    add_executable(cantabile-editor-input-tests tests/editor_input_test.cpp)
+    target_link_libraries(cantabile-editor-input-tests PRIVATE nlohmann_json::nlohmann_json)
+    add_test(NAME editor-input COMMAND cantabile-editor-input-tests)
     # Exercises the exact generated fixed Lua without a vendor/plugin dependency.
     add_executable(cantabile-kontakt-lua-fixture tests/kontakt_lua_fixture.cpp)
     target_link_libraries(cantabile-kontakt-lua-fixture PRIVATE nlohmann_json::nlohmann_json)

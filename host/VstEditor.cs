@@ -1,0 +1,204 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Flamoris.Mcp.Core;
+
+namespace Flamoris.Cantabile.Host;
+
+// One visible worker, one assigned native track. No arbitrary HWND, process, path or desktop input over MCP.
+internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
+{
+    private readonly SemaphoreSlim rpc = new(1);
+    private readonly Dictionary<string, Frame> frames = new();
+    private sealed record Frame(string Window, string Geometry, int Width, int Height, double ScaleX, double ScaleY,
+        int OriginX, int OriginY, int ClientX, int ClientY);
+    private Task<JsonElement>? lifetime;
+    private CancellationTokenSource? stop;
+    private string? directory, session, track, instrumentDigest;
+    private long sequence;
+    private volatile bool capturing;
+    private string helper => Path.Combine(AppContext.BaseDirectory, "editor-capture", "cantabile-editor-capture.exe");
+    internal bool IsOpen => session is not null && lifetime is { IsCompleted: false };
+    internal static void DemandEnabled()
+    {
+        if (!OperatingSystem.IsWindows()) throw new McpFault("editor_platform_unsupported");
+        if (Environment.GetEnvironmentVariable("CANTABILE_VST3_EDITOR")?.ToLowerInvariant() is not ("true" or "1"))
+            throw new McpFault("editor_disabled");
+    }
+    internal JsonElement Open(string trackId, JsonElement instrument, VstCatalog.Entry entry, byte[]? state, CancellationToken token)
+    {
+        DemandEnabled();
+        if (capturing) throw new McpFault("editor_busy");
+        if (IsOpen) throw new McpFault("editor_already_open");
+        Cleanup();
+        string worker = Environment.GetEnvironmentVariable("CANTABILE_RENDERER") ?? "";
+        if (!File.Exists(worker) || !File.Exists(helper)) throw new McpFault("editor_backend_unavailable");
+        directory = workspace.CreateVstSandbox(); session = Guid.NewGuid().ToString("N"); track = trackId;
+        instrumentDigest = Workspace.Digest(System.Text.Encoding.UTF8.GetBytes(instrument.GetRawText())); sequence = 0;
+        var args = new List<string> { "editor", "--plugin", entry.Path, "--class-id", entry.ClassId, "--workspace", directory };
+        if (state is not null) { string preset = Path.Combine(directory, "initial.vstpreset"); Workspace.AtomicWrite(preset, state, false); args.AddRange(["--preset", preset]); }
+        stop = new CancellationTokenSource();
+        // Reuse the bounded worker supervisor, including process-tree cleanup and safe environment.
+        lifetime = WorkerProcess.Run(worker, args, directory, TimeSpan.FromMinutes(31), stop.Token,
+            stdoutMaximum: 4 * 1024 * 1024, stderrMaximum: 4 * 1024 * 1024);
+        try
+        {
+            _ = WaitFor("status.json", 65536, token, 30).GetAwaiter().GetResult();
+            return JsonSerializer.SerializeToElement(new { session_id = session, track_id = track, visible = true,
+                input_method = "owned_window_messages", state_committed = false });
+        }
+        catch { Close(); throw; }
+    }
+    internal void Demand(string expected, string trackId, JsonElement instrument)
+    {
+        if (!IsOpen || expected != session) throw new McpFault("editor_session_lost");
+        if (track != trackId || instrumentDigest != Workspace.Digest(System.Text.Encoding.UTF8.GetBytes(instrument.GetRawText())))
+        { Close(); throw new McpFault("editor_track_changed"); }
+    }
+    private async Task<JsonElement> WaitFor(string name, int limit, CancellationToken token, int seconds)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, stop!.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
+        try
+        {
+            while (true)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                if (lifetime is { IsCompleted: true })
+                {
+                    try { await lifetime; } catch (WorkerFailure e) { throw new McpFault(e.Code); }
+                    throw new McpFault("editor_session_lost");
+                }
+                string path = Path.Combine(directory!, name);
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        Workspace.DemandRegular(path);
+                        // IPC responses are atomically replaced; allow rename while this snapshot is read.
+                        using var stream = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+                        if(stream.Length>limit)throw new McpFault("editor_response_limit");
+                        using var bytes=new MemoryStream();var buffer=new byte[8192];int count;
+                        while((count=stream.Read(buffer))!=0){if(bytes.Length+count>limit)throw new McpFault("editor_response_limit");bytes.Write(buffer,0,count);}
+                        using var json=JsonDocument.Parse(bytes.ToArray(),new(){MaxDepth=32});return json.RootElement.Clone();
+                    }
+                    catch (IOException) { }
+                }
+                await Task.Delay(25, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new McpFault("editor_timeout"); }
+    }
+    private async Task<JsonElement> Command(JsonObject request, CancellationToken token, int seconds = 10)
+    {
+        await rpc.WaitAsync(token);
+        try
+        {
+            if (!IsOpen) throw new McpFault("editor_session_lost");
+            long current = ++sequence; request["sequence"] = current;
+            string response = Path.Combine(directory!, "response.json"); File.Delete(response);
+            Workspace.AtomicWrite(Path.Combine(directory!, "request.json"), JsonSerializer.SerializeToUtf8Bytes(request), false);
+            var value = await WaitFor("response.json", 4 * 1024 * 1024, token, seconds);
+            if (value.GetProperty("sequence").GetInt64() != current) throw new McpFault("editor_sequence");
+            if (!value.GetProperty("ok").GetBoolean()) throw new McpFault(WorkerFailure.SafeCode(value.GetProperty("error").GetProperty("code").GetString()));
+            return value;
+        }
+        catch (OperationCanceledException) { Close(); throw; }
+        catch (McpFault e) when (e.Code == "editor_timeout") { Close(); throw; }
+        finally { rpc.Release(); }
+    }
+    internal JsonElement Windows(CancellationToken token)
+    {
+        if (capturing) throw new McpFault("editor_busy");
+        var value = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
+        var windows = value.GetProperty("windows").EnumerateArray().Select(w => new {
+            window_id = w.GetProperty("window_id").GetString(), kind = w.GetProperty("kind").GetString(),
+            width = w.GetProperty("width").GetInt32(), height = w.GetProperty("height").GetInt32(), enabled = w.GetProperty("enabled").GetBoolean() }).ToArray();
+        return JsonSerializer.SerializeToElement(new { session_id = session, track_id = track, windows,
+            pending_inputs = value.GetProperty("pending_inputs").GetInt32(), last_input_error = value.GetProperty("last_input_error").GetString() });
+    }
+    internal McpResult Screenshot(string windowId, CancellationToken token)
+    {
+        if (capturing) throw new McpFault("editor_busy");
+        var status = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
+        if (status.GetProperty("pending_inputs").GetInt32() != 0) throw new McpFault("editor_busy");
+        var target = status.GetProperty("windows").EnumerateArray().FirstOrDefault(w => w.GetProperty("window_id").GetString() == windowId);
+        if (target.ValueKind == JsonValueKind.Undefined) throw new McpFault("editor_target_lost");
+        var result = WorkerProcess.Run(helper, [target.GetProperty("handle").GetUInt64().ToString(CultureInfo.InvariantCulture)], directory!,
+            TimeSpan.FromSeconds(10), token, stdoutMaximum: 2 * 1024 * 1024).GetAwaiter().GetResult();
+        var current = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
+        if (!current.GetProperty("windows").EnumerateArray().Any(w => w.GetProperty("window_id").GetString() == windowId &&
+            w.GetProperty("geometry").GetString() == target.GetProperty("geometry").GetString())) throw new McpFault("editor_stale_frame");
+        var meta = result.GetProperty("metadata"); var geometry = meta.GetProperty("geometry"); var roi = meta.GetProperty("roi");
+        byte[] bytes = Convert.FromBase64String(result.GetProperty("image_base64").GetString()!);
+        if (bytes.Length > 1024 * 1024 || bytes.Length != meta.GetProperty("byteLength").GetInt32()) throw new McpFault("editor_image_limit");
+        string frameId = Guid.NewGuid().ToString("N"); frames.Clear();
+        frames[frameId] = new(windowId, target.GetProperty("geometry").GetString()!, meta.GetProperty("outputWidth").GetInt32(), meta.GetProperty("outputHeight").GetInt32(),
+            meta.GetProperty("scaleX").GetDouble(), meta.GetProperty("scaleY").GetDouble(),
+            geometry.GetProperty("desktopOriginX").GetInt32() + roi.GetProperty("x").GetInt32(),
+            geometry.GetProperty("desktopOriginY").GetInt32() + roi.GetProperty("y").GetInt32(),
+            target.GetProperty("left").GetInt32(), target.GetProperty("top").GetInt32());
+        return new(JsonSerializer.SerializeToElement(new { session_id = session, window_id = windowId, frame_id = frameId,
+            width = meta.GetProperty("outputWidth").GetInt32(), height = meta.GetProperty("outputHeight").GetInt32(), coordinates = "image_pixels" }))
+            { Image = new McpImage(meta.GetProperty("mimeType").GetString()!, bytes) };
+    }
+    internal JsonElement Input(string frameId, JsonElement actions, CancellationToken token)
+    {
+        if (capturing) throw new McpFault("editor_busy");
+        if (!frames.Remove(frameId, out var frame)) throw new McpFault("editor_stale_frame");
+        var converted = JsonNode.Parse(actions.GetRawText())!.AsArray();
+        void Point(JsonNode p)
+        {
+            double x = p["x"]!.GetValue<double>(), y = p["y"]!.GetValue<double>();
+            if (!double.IsFinite(x) || !double.IsFinite(y) || x < 0 || y < 0 || x >= frame.Width || y >= frame.Height) throw new McpFault("editor_outside_window");
+            p["x"] = checked((int)Math.Floor(x / frame.ScaleX + frame.OriginX - frame.ClientX));
+            p["y"] = checked((int)Math.Floor(y / frame.ScaleY + frame.OriginY - frame.ClientY));
+        }
+        foreach (var a in converted)
+        {
+            if (a!["x"] is not null || a["y"] is not null) Point(a);
+            if (a["path"] is JsonArray path) foreach (var p in path) Point(p!);
+        }
+        return Command(new() { ["op"] = "input", ["window_id"] = frame.Window, ["geometry"] = frame.Geometry, ["actions"] = converted }, token).GetAwaiter().GetResult();
+    }
+    internal byte[] State(CancellationToken token)
+    {
+        if (capturing) throw new McpFault("editor_busy");
+        _ = Command(new() { ["op"] = "snapshot" }, token).GetAwaiter().GetResult();
+        return Workspace.ReadBounded(Path.Combine(directory!, "editor.vstpreset"), SoundShelf.MaximumStateBytes);
+    }
+    internal void Committed(JsonElement instrument) => instrumentDigest = Workspace.Digest(System.Text.Encoding.UTF8.GetBytes(instrument.GetRawText()));
+    internal async Task<JsonElement> Capture(BandRenderer.Part part, VstCapture capture, long revision, int seconds, Action<int,int> progress, CancellationToken token)
+    {
+        string captureDirectory=directory!;
+        progress(0, 1);
+        Workspace.AtomicWrite(Path.Combine(captureDirectory, "input.mid"), part.Midi, true);
+        var report = await Command(new() { ["op"] = "capture", ["max_seconds"] = seconds }, token, seconds + 15);
+        byte[] state = Workspace.ReadBounded(Path.Combine(captureDirectory, "editor.vstpreset"), SoundShelf.MaximumStateBytes);
+        var result = capture.Publish(part with { State = state }, revision, 0, 8192, report, Path.Combine(captureDirectory, "generated.mid"), token);
+        progress(1, 1); return result;
+    }
+    internal void Close()
+    {
+        frames.Clear(); session = null; stop?.Cancel();
+    }
+    internal void ReserveCapture() { if(capturing)throw new McpFault("editor_busy");capturing=true;frames.Clear(); }
+    internal void CancelReservation() => capturing=false;
+    internal void FinishCapture(bool success) { if(!success)Close();capturing=false; }
+    internal void CloseRequested(string expected,string trackId)
+    {
+        if(expected!=session||trackId!=track)throw new McpFault("editor_session_lost");Close();
+    }
+    private void Cleanup()
+    {
+        stop?.Cancel();if(lifetime is not null){try{lifetime.GetAwaiter().GetResult();}catch{}}
+        stop?.Dispose();stop=null;lifetime=null;
+        if(directory is not null&&Directory.Exists(directory))Directory.Delete(directory,true);
+        directory=null;session=null;frames.Clear();
+    }
+    public async ValueTask DisposeAsync()
+    {
+        Close(); if (lifetime is not null) { try { await lifetime; } catch { } }
+        Cleanup(); rpc.Dispose();
+    }
+}

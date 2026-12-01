@@ -1,0 +1,103 @@
+# Persistent visible VST3 editor (development)
+
+Windows-only, opt-in editor hosting for one catalog-assigned native track. GUI
+input, standard state commit and MIDI capture use the same live VST3 instance.
+Commercial plugin compatibility and actual workstation WGC capture remain
+separate from synthetic SDK tests. Existing Cubase/standalone instances are not
+targets. The Cantabile score GUI remains separate.
+
+## Setup and ownership
+
+Use the complete Windows client package including `host/editor-capture/`. Source
+builders run `audio/vst3/Build-EditorCapture.ps1` after building the host. It checks
+out public Capture source at `e80316d3d34a17d27574392383c65974f2e38190` into ignored
+`.deps/capture` and uses ProjectReference to its Core/Windows projects. No capture
+implementation is copied. The private one-shot helper uses CaptureSession, WGC,
+image limits and geometry validation without a second MCP connection.
+
+Set `CANTABILE_VST3_EDITOR=true` before host startup, with an edit grant. Default
+is disabled. Opening an editor enables observation/input for that visible worker
+window and its owned popups; its title identifies AI control. Closing it, closing
+the session, ending the host or losing the interactive desktop stops it. Plugins
+still execute as the Windows user; this is target/process isolation, not an OS
+sandbox restricting the plugin itself.
+
+## Workflow and tools
+
+All tools use existing Core `input` / revision-guard envelopes.
+
+| Tool | Input and behavior |
+| --- | --- |
+| `vst_editor_open` | `track_id`; load assigned class/state, return `session_id` |
+| `vst_editor_windows` | Track/session; list opaque IDs for editor and owned popups |
+| `vst_editor_screenshot` | Track/session + `window_id`; one bounded image and single-use `frame_id` |
+| `vst_editor_input` | Track/session + `frame_id`, `actions`; positions in returned image pixels |
+| `vst_editor_state_commit` | Track/session; standard live state -> native Undo/Redo edit |
+| `vst_editor_capture_begin` | Track/session, optional `max_seconds` 3..120; same-instance MIDI capture job |
+| `vst_editor_close` | Track/session; kill worker, discard uncommitted changes |
+
+Assign an instrument, open, list windows, capture, inspect, then send actions.
+Replies mean **queued**, not vendor success. Poll windows until `pending_inputs`
+is zero, inspect `last_input_error`, and capture again to verify results. A new
+capture replaces the previous frame ID. Commit GUI state explicitly, then use
+`project_save` to persist it. Replacing state clears stale shelf/performance
+identity. Arbitrary GUI actions are not native Undo entries; state commit is.
+
+Audio processing runs with transport stopped while the editor is open, passing
+GUI parameter changes to the processor and discarding audio. This is not live
+sound-card monitoring. To collect generated notes, select the vendor's MIDI Out
+mode and start editor capture. It processes the current track/time map on that
+same instance while input is blocked. Poll `vst_job_status`, then use existing
+`vst_capture_preview` / `vst_capture_import` on its paired MIDI/report artifacts.
+Zero events is a distinct result. No state commit or note import is automatic.
+Provenance records actual pre-capture state. Cancelling capture kills the editor;
+vendor-UI rollback is not claimed.
+
+## Input contract
+
+Each action is a closed object with `op`:
+
+| Operation | Other fields |
+| --- | --- |
+| `click`, `double_click`, `mouse_down`, `mouse_up` | `x`, `y`, `button`: left/right/middle |
+| `mouse_move` | `x`, `y` |
+| `drag` | `button`, `path`: 2..128 `{x,y}` points |
+| `wheel` | `x`, `y`, `delta`: -1200..1200, optional `horizontal` boolean |
+| `key_press` | `key`, optional unique `modifiers`: Control/Shift/Alt |
+| `key_down`, `key_up` | `key`; modifiers balanced within one batch |
+| `text` | `text`: <=4096 UTF-8 bytes, Unicode WM_CHAR, no clipboard |
+| `release_all` | None |
+
+Keys: A..Z, 0..9, F1..F24, Enter, Tab, Escape, Space, Backspace, Delete, Insert,
+Left/Right/Up/Down, Home/End, PageUp/PageDown, Control/Shift/Alt, Num0..Num9,
+Multiply/Add/Subtract/Decimal/Divide, Semicolon/Equal/Comma/Minus/Period/Slash,
+Backquote/BracketLeft/Backslash/BracketRight/Quote. Use `text` for literal text.
+Keyboard navigation follows the native plugin/control's own message handling.
+
+Limits: 128 actions, 16 KiB action JSON, 4096 queued native events. Input uses
+owned-window messages, never global SendInput, cursor moves, clipboard access or
+forced foreground activation. Win keys and shell/task-switch combinations are
+unsupported. Held input is released on failure/termination or after five seconds
+without a new batch. Plugins requiring raw/physical input may reject messages.
+
+Screenshot scale/DPI/origin are mapped back to client pixels; every drag point
+is checked. Title bars and positions outside the client area are rejected. Live
+window identity, ownership, visibility and geometry are rechecked on dispatch.
+Moves, resize, DPI/enabled changes and replaced windows require a new capture.
+Same-process unrelated top-level windows are excluded. Owned modal windows are
+supported; unowned/cross-process browsers are unsupported. Minimized/hidden or
+protected content has no broader desktop fallback. GUI effects may be partial
+when a window changes mid-batch: inspect and recapture before continuing.
+
+One editor, 64 visible owned windows, 30-minute lifetime and existing bounded
+process/output/workspace quotas apply. UI input is suspended during MIDI capture.
+
+## Validation
+
+Portable tests exercise actual closed input decoding and prohibited keys/points.
+The stdio regression verifies SDK image blocks and error exclusion. Windows CI
+uses an original synthetic VST3 to exercise native text, mouse generation, owned
+modal operation, unrelated-window exclusion, stale geometry, processor state and
+same-instance MIDI output. Fixtures are not packaged as instruments. Commercial
+Melody Sauce, Virtual Pianist and Kontakt, vendor popup styles, mixed DPI and
+physical WGC screenshots still need workstation acceptance.

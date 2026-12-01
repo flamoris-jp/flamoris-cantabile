@@ -6,7 +6,7 @@ using Flamoris.Mcp.Core;
 
 namespace Flamoris.Cantabile.Host;
 
-public sealed class EditorHost : IMcpHost, IAsyncDisposable
+public sealed partial class EditorHost : IMcpHost, IAsyncDisposable
 {
     private readonly SemaphoreSlim lane = new(1);
     private readonly NativeEngine engine = new();
@@ -23,6 +23,7 @@ public sealed class EditorHost : IMcpHost, IAsyncDisposable
     private VstCapture Capture { get; }
     private KontaktLibrary KontaktLibraries { get; } = new();
     private KontaktPreparation KontaktPrepare { get; }
+    private VstEditor Editor { get; }
     public McpBoundary Boundary { get; }
     public HostSnapshot Snapshot => new("flamoris.cantabile", "0.1.0", runtimeId, documentToken, engine.Revision);
     public event Action? Invalidating;
@@ -35,6 +36,7 @@ public sealed class EditorHost : IMcpHost, IAsyncDisposable
             Sounds = new SoundShelf(workspace, Catalog);
             Capture = new VstCapture(workspace);
             KontaktPrepare = new KontaktPreparation(workspace);
+            Editor = new VstEditor(workspace);
             var saved = workspace.ReadProject(workspace.ActiveName);
             if (saved is { } loaded)
             {
@@ -64,7 +66,7 @@ public sealed class EditorHost : IMcpHost, IAsyncDisposable
     private JsonElement Changed(object command, bool replace = false)
     {
         var result = engine.Call(command); Dirty = true;
-        if (replace) documentToken = Guid.NewGuid().ToString("N");
+        if (replace) { Editor.Close(); documentToken = Guid.NewGuid().ToString("N"); }
         return result;
     }
     private JsonElement Save(string? name)
@@ -279,6 +281,7 @@ public sealed class EditorHost : IMcpHost, IAsyncDisposable
         foreach (var tool in SoundTools()) yield return tool;
         foreach (var tool in CaptureTools()) yield return tool;
         foreach (var tool in KontaktTools()) yield return tool;
+        foreach (var tool in EditorTools()) yield return tool;
     }
     private IEnumerable<HostTool> KontaktTools()
     {
@@ -401,7 +404,7 @@ public sealed class EditorHost : IMcpHost, IAsyncDisposable
     public RequestGuard CurrentGuard() => new(runtimeId, documentToken, engine.Revision);
     public async ValueTask DisposeAsync()
     {
-        Invalidating?.Invoke(); Boundary.Dispose(); await Jobs.DisposeAsync(); await Renders.DisposeAsync();
+        Invalidating?.Invoke(); Boundary.Dispose(); Editor.Close(); await Jobs.DisposeAsync(); await Renders.DisposeAsync(); await Editor.DisposeAsync();
         await lane.WaitAsync(); try { engine.Dispose(); workspace.Dispose(); } finally { lane.Release(); lane.Dispose(); }
     }
 }
