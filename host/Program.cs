@@ -23,6 +23,7 @@ public static class Program
                 VST rendering: CANTABILE_VST3_REALTIME (true|false|1|0), CANTABILE_VST3_WARMUP_MS (0..30000). CANTABILE_VST3_SCAN_TIMEOUT_MS (1..30000, default 30000) bounds each scan worker.
                 VST scripts: CANTABILE_VST3_SCRIPT_WRITE (true|false|1|0, default false) enables the edit-only write tool; Inspector and read scripts remain available without it.
                 Kontakt preparation: CANTABILE_KONTAKT_LIBRARIES is a local JSON root allowlist; CANTABILE_KONTAKT_PREPARE=true opts in to fresh visible Windows plugin editors and fixed official Lua loading. No caller scripts or absolute paths over MCP.
+                Visible VST editors: CANTABILE_VST3_EDITOR=true opts in to one persistent Windows VST3 editor with scoped input, owned-popup screenshots, explicit state commit and same-instance MIDI capture. Requires the packaged editor-capture helper. Close the editor to stop; uncommitted changes are discarded.
                 Changes stay in memory until project_save; saved projects and completed exports survive compatible restarts.
                 """); return 0;
         }
@@ -88,7 +89,7 @@ public static class Program
         {
             string name = item!["name"]!.GetValue<string>();
             bool readOnly = name == "mcp.context" || host.Boundary.Tools[name].Kind == OperationKind.Query;
-            bool destructive = name is "edit_batch" or "history_undo" or "history_redo" or "project_load" or "project_open" or "midi_import" or "file_release" or "audio_cancel" or "vst_script_write" or "vst_script_begin" or "vst_job_cancel" or "instrument_assign" or "instrument_clear" or "instrument_state_set";
+            bool destructive = name is "edit_batch" or "history_undo" or "history_redo" or "project_load" or "project_open" or "midi_import" or "file_release" or "audio_cancel" or "vst_script_write" or "vst_script_begin" or "vst_job_cancel" or "instrument_assign" or "instrument_clear" or "instrument_state_set" or "vst_editor_input" or "vst_editor_state_commit" or "vst_editor_close";
             item["annotations"] = JsonSerializer.SerializeToNode(new { readOnlyHint = readOnly, destructiveHint = destructive, openWorldHint = false });
         }
         return items;
