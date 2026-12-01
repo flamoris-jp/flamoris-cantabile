@@ -57,7 +57,10 @@ def main(worker, plugin):
                 assert len(status()["windows"]) == 1, status()  # Unrelated same-process top-level window excluded.
                 def secondary_diagnostics():
                     d = command("describe")["diagnostics"]
-                    return d if len([c for c in d["candidates"] if not c["same_editor_thread"]]) >= 2 else None
+                    editor = next(c["diagnostic_id"] for c in d["candidates"] if c["is_editor"])
+                    secondary = [c for c in d["candidates"] if not c["same_editor_thread"] and c["visible"]
+                                 and c["top_level"] and c["class_name"].lower() == "static"]
+                    return d if any(c["root_owner"] == editor for c in secondary) and any(c["root_owner"] != editor for c in secondary) else None
                 diagnostic = wait(secondary_diagnostics)
                 candidates = diagnostic["candidates"]
                 editor_id = next(c["diagnostic_id"] for c in candidates if c["is_editor"])
