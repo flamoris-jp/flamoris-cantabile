@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "../wave_file.hpp"
+#include "editor_input.hpp"
+#include <deque>
+#include <mutex>
 #include <cantabile/midi.hpp>
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
@@ -97,6 +100,7 @@ struct Options {
     int preroll_ms = 0;
     bool capture = false;
     bool kontakt_prepare = false;
+    bool editor = false;
     int kontakt_dialog_wait_seconds = 20;
     int start_tick = 0, end_tick = -1, max_events = 8192;
     bool list = false, realtime = false, inspect = false, scripting = false, allow_write = false, floating = false;
@@ -121,8 +125,11 @@ Options parse(int argc, Char** argv) {
     options.scripting = argc > 1 && fs::path(argv[1]) == "script";
     options.capture = argc > 1 && fs::path(argv[1]) == "capture";
     options.kontakt_prepare = argc > 1 && fs::path(argv[1]) == "kontakt-prepare";
-    for (int i = (options.list || options.inspect || options.scripting || options.capture || options.kontakt_prepare) ? 2 : 1; i < argc; ++i) {
+    options.editor = argc > 1 && fs::path(argv[1]) == "editor";
+    for (int i = (options.list || options.inspect || options.scripting || options.capture || options.kontakt_prepare || options.editor) ? 2 : 1; i < argc; ++i) {
         const auto flag = utf8(argv[i]);
+        if(options.editor && flag!="--plugin" && flag!="--class-id" && flag!="--preset" && flag!="--workspace")
+            fail("INVALID_ARGUMENT", "Unknown editor option");
         if (options.kontakt_prepare && flag != "--plugin" && flag != "--class-id" && flag != "--script" && flag != "--workspace" &&
             flag != "--output" && flag != "--max-seconds" && flag != "--allow-write" && flag != "--dialog-wait-seconds") fail("INVALID_ARGUMENT", "Unknown preparation option");
         if (flag == "--float-output" && !options.list && !options.inspect && !options.scripting) { options.floating = true; continue; }
@@ -137,7 +144,7 @@ Options parse(int argc, Char** argv) {
         else if (flag == "--class-id" && !options.list) options.class_id = utf8(value);
         else if (flag == "--preset" && !options.list) options.preset = value;
         else if (flag == "--script" && (options.scripting || options.kontakt_prepare)) options.script = value;
-        else if (flag == "--workspace" && (options.scripting || options.kontakt_prepare)) options.workspace = value;
+        else if (flag == "--workspace" && (options.scripting || options.kontakt_prepare || options.editor)) options.workspace = value;
         else if (flag == "--midi" && !options.list && !options.inspect && !options.scripting) options.midi = value;
         else if (flag == "--output" && !options.list && !options.inspect && !options.scripting) options.output = value;
         else if (flag == "--result-json" && !options.list && !options.inspect && !options.scripting && !options.capture && !options.kontakt_prepare) options.result_json = value;
@@ -151,10 +158,12 @@ Options parse(int argc, Char** argv) {
         else fail("INVALID_ARGUMENT", "Unknown option: " + flag);
     }
     if (options.plugin.empty() || (options.scripting && (options.script.empty() || options.workspace.empty())) ||
-        (!options.list && !options.inspect && !options.scripting && !options.kontakt_prepare && (options.midi.empty() || options.output.empty())))
+        (!options.list && !options.inspect && !options.scripting && !options.kontakt_prepare && !options.editor && (options.midi.empty() || options.output.empty())))
         fail("INVALID_ARGUMENT", "--plugin is required, and rendering also requires --midi and --output");
     if (options.kontakt_prepare && (!options.allow_write || options.script.empty() || options.workspace.empty() || options.output.empty() || options.max_seconds > 120))
         fail("INVALID_ARGUMENT", "Preparation needs explicit write opt-in, request, workspace, output and 1..120 seconds");
+    if(options.editor && (options.workspace.empty() || !fs::is_directory(options.workspace)))
+        fail("INVALID_ARGUMENT", "Editor needs a private workspace");
     return options;
 }
 
@@ -558,6 +567,7 @@ json render(const Options& options, const Score& score, PlugProvider& provider, 
 #include "inspector_script.hpp"
 #include "kontakt_lua.hpp"
 #include "kontakt_prepare.hpp"
+#include "editor_session.hpp"
 
 json run(const Options& options) {
     std::optional<json> request;
@@ -596,6 +606,7 @@ json run(const Options& options) {
         fail("VST_UNSUPPORTED", "Module contains several instruments; use list and pass --class-id");
     PluginContextFactory::instance().setPluginContext(application);
     PlugProvider provider(factory, *selected);
+    if(options.editor) return run_visible_editor(options,provider);
     if (options.kontakt_prepare) return prepare_kontakt(options, *request, provider);
     if (options.inspect || options.scripting) {
         initialize_for_control(options, provider);
