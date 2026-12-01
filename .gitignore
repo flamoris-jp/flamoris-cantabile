@@ -31,6 +31,11 @@ host/obj/
 __pycache__/
 *.pyc
 artifacts/
+.deps/
+editor-capture/bin/
+editor-capture/obj/
+tests/editor-host/bin/
+tests/editor-host/obj/
 *.wav
 *.sf2
 image.tar
