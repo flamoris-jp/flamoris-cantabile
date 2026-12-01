@@ -165,12 +165,14 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
     {
         if (capturing) throw new McpFault("editor_busy");
         var status = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
+        DemandNoLocalConsent(status);
         if (status.GetProperty("pending_inputs").GetInt32() != 0) throw new McpFault("editor_busy");
         var target = status.GetProperty("windows").EnumerateArray().FirstOrDefault(w => w.GetProperty("window_id").GetString() == windowId);
         if (target.ValueKind == JsonValueKind.Undefined) throw new McpFault("editor_target_lost");
         var result = WorkerProcess.Run(helper, [target.GetProperty("handle").GetUInt64().ToString(CultureInfo.InvariantCulture)], directory!,
             TimeSpan.FromSeconds(10), token, stdoutMaximum: 2 * 1024 * 1024).GetAwaiter().GetResult();
         var current = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
+        DemandNoLocalConsent(current);
         if (!current.GetProperty("windows").EnumerateArray().Any(w => w.GetProperty("window_id").GetString() == windowId &&
             w.GetProperty("geometry").GetString() == target.GetProperty("geometry").GetString())) throw new McpFault("editor_stale_frame");
         var meta = result.GetProperty("metadata"); var geometry = meta.GetProperty("geometry"); var roi = meta.GetProperty("roi");
@@ -185,6 +187,11 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
         return new(JsonSerializer.SerializeToElement(new { session_id = session, window_id = windowId, frame_id = frameId,
             width = meta.GetProperty("outputWidth").GetInt32(), height = meta.GetProperty("outputHeight").GetInt32(), coordinates = "image_pixels" }))
             { Image = new McpImage(meta.GetProperty("mimeType").GetString()!, bytes) };
+    }
+    internal static void DemandNoLocalConsent(JsonElement status)
+    {
+        if(status.TryGetProperty("window_share_status",out var value)&&value.GetString()=="pending")
+            throw new McpFault("editor_local_confirmation_pending");
     }
     internal JsonElement Input(string frameId, JsonElement actions, CancellationToken token)
     {

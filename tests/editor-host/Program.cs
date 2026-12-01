@@ -38,3 +38,8 @@ over["candidates"]=new System.Text.Json.Nodes.JsonArray(Enumerable.Range(0,129).
 try {project.Invoke(null,[JsonSerializer.SerializeToElement(over)]);throw new Exception("Unbounded diagnostics accepted");}
 catch(TargetInvocationException e) when(e.InnerException is McpFault) { }
 Console.WriteLine("Diagnostic metadata preserved; handles, titles and input payloads excluded; bounds enforced");
+var noConsent=editorType.GetMethod("DemandNoLocalConsent",BindingFlags.NonPublic|BindingFlags.Static)!;
+try {noConsent.Invoke(null,[JsonSerializer.SerializeToElement(new{window_share_status="pending"})]);throw new Exception("Consent UI could be captured");}
+catch(TargetInvocationException e) when(e.InnerException is McpFault fault&&fault.Code=="editor_local_confirmation_pending") { }
+noConsent.Invoke(null,[JsonSerializer.SerializeToElement(new{window_share_status="accepted"})]);
+Console.WriteLine("Pending local consent blocks screenshot delivery before and after acquisition");
