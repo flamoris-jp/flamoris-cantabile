@@ -61,7 +61,10 @@ def main(worker, plugin):
                     secondary = [c for c in d["candidates"] if not c["same_editor_thread"] and c["visible"]
                                  and c["top_level"] and c["class_name"].lower() == "static"]
                     return d if any(c["root_owner"] == editor for c in secondary) and any(c["root_owner"] != editor for c in secondary) else None
-                diagnostic = wait(secondary_diagnostics)
+                try:
+                    diagnostic = wait(secondary_diagnostics)
+                except AssertionError:
+                    raise AssertionError(command("describe")["diagnostics"]) from None
                 candidates = diagnostic["candidates"]
                 editor_id = next(c["diagnostic_id"] for c in candidates if c["is_editor"])
                 owned = next(c for c in candidates if not c["same_editor_thread"] and c["root_owner"] == editor_id)
