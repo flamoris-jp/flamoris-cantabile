@@ -47,6 +47,9 @@ jobs:
           $fixture = (Resolve-Path build-vst/VST3/Release/cantabile-editor-fixture.vst3).Path
           python audio/vst3/tests/editor_smoke.py $worker $fixture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $core = (Resolve-Path build-vst/Release/cantabile_core.dll).Path
+          python audio/vst3/tests/editor_mcp_smoke.py $worker $fixture $core
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Worker output limits and termination diagnostics
         shell: pwsh
         run: |

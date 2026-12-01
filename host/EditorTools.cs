@@ -61,7 +61,7 @@ public sealed partial class EditorHost
                 DemandEditor(x);var part=Band.Prepare(engine.Call(new {op="audio.plan",track_id=Text(x,"track_id")})).Single();
                 long revision=engine.Revision;int seconds=x.TryGetProperty("max_seconds",out var n)?n.GetInt32():60;
                 Editor.ReserveCapture();
-                try { return Jobs.Begin("vst_editor_capture",revision,(progress,token)=>Editor.Capture(part,Capture,revision,seconds,progress,token),Editor.CancelReservation); }
+                try { return Jobs.Begin("vst_editor_capture",revision,(progress,token)=>Editor.Capture(part,Capture,revision,seconds,progress,token),Editor.FinishCapture); }
                 catch { Editor.CancelReservation(); throw; }
             }));
         yield return new HostTool<JsonElement>("vst_editor_close", "Close the current editor and its owned popups, discarding uncommitted UI changes. Already committed project state and artifacts remain.",

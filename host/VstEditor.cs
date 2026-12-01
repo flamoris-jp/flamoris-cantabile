@@ -171,16 +171,12 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
     internal async Task<JsonElement> Capture(BandRenderer.Part part, VstCapture capture, long revision, int seconds, Action<int,int> progress, CancellationToken token)
     {
         string captureDirectory=directory!;
-        try
-        {
-            progress(0, 1);
-            Workspace.AtomicWrite(Path.Combine(captureDirectory, "input.mid"), part.Midi, true);
-            var report = await Command(new() { ["op"] = "capture", ["max_seconds"] = seconds }, token, seconds + 15);
-            byte[] state = Workspace.ReadBounded(Path.Combine(captureDirectory, "editor.vstpreset"), SoundShelf.MaximumStateBytes);
-            var result = capture.Publish(part with { State = state }, revision, 0, 8192, report, Path.Combine(captureDirectory, "generated.mid"), token);
-            progress(1, 1); return result;
-        }
-        finally { capturing = false; }
+        progress(0, 1);
+        Workspace.AtomicWrite(Path.Combine(captureDirectory, "input.mid"), part.Midi, true);
+        var report = await Command(new() { ["op"] = "capture", ["max_seconds"] = seconds }, token, seconds + 15);
+        byte[] state = Workspace.ReadBounded(Path.Combine(captureDirectory, "editor.vstpreset"), SoundShelf.MaximumStateBytes);
+        var result = capture.Publish(part with { State = state }, revision, 0, 8192, report, Path.Combine(captureDirectory, "generated.mid"), token);
+        progress(1, 1); return result;
     }
     internal void Close()
     {
@@ -188,6 +184,7 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
     }
     internal void ReserveCapture() { if(capturing)throw new McpFault("editor_busy");capturing=true;frames.Clear(); }
     internal void CancelReservation() => capturing=false;
+    internal void FinishCapture(bool success) { if(!success)Close();capturing=false; }
     internal void CloseRequested(string expected,string trackId)
     {
         if(expected!=session||trackId!=track)throw new McpFault("editor_session_lost");Close();
