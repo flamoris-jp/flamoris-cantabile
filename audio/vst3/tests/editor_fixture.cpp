@@ -82,6 +82,6 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 }
 }
 BEGIN_FACTORY_DEF("FLAMORIS synthetic fixtures","https://github.com/flamoris-jp/flamoris-cantabile","")
-DEF_CLASS2(INLINE_UID_FROM_FUID(processor_id),PClassInfo::kManyInstances,kVstAudioEffectClass,"Editor contract fixture",Vst::kDistributable,"Instrument",FULL_VERSION_STR,kVstVersionString,Processor::create)
-DEF_CLASS2(INLINE_UID_FROM_FUID(controller_id),PClassInfo::kManyInstances,kVstComponentControllerClass,"Editor fixture controller",0,"",FULL_VERSION_STR,kVstVersionString,Controller::create)
+DEF_CLASS2(INLINE_UID_FROM_FUID(processor_id),PClassInfo::kManyInstances,kVstAudioEffectClass,"Editor contract fixture",Vst::kDistributable,"Instrument","1.0.0",kVstVersionString,Processor::create)
+DEF_CLASS2(INLINE_UID_FROM_FUID(controller_id),PClassInfo::kManyInstances,kVstComponentControllerClass,"Editor fixture controller",0,"","1.0.0",kVstVersionString,Controller::create)
 END_FACTORY

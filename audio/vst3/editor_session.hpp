@@ -252,9 +252,20 @@ class VisibleVstEditor {
             e.hwnd=(!e.down&&e.key&&held.contains(e.key))?held[e.key]:focused;
         }
         const bool release_event=e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP;
+        if(release_event&&!owns(e.hwnd)){
+            if(e.key){held.erase(e.key);keyboard[e.key]=0;SetKeyboardState(keyboard);}
+            else mouse_held.erase(e.message-1);
+            return; // A successful Escape/click may already have destroyed its dialog.
+        }
         if(!owns(e.hwnd)||!IsWindowVisible(e.hwnd)||(!IsWindowEnabled(e.hwnd)&&!release_event)){input_error="EDITOR_TARGET_LOST";release();return;}
         if(!release_event&&(!owns(input_window)||reinterpret_cast<ULONG_PTR>(GetPropW(input_window,identity_property))!=input_identity||geometry(input_window)["geometry"]!=input_geometry)){input_error="EDITOR_STALE_FRAME";release();return;}
-        if(e.key){keyboard[e.key]=e.down?0x80:0;SetKeyboardState(keyboard);if(e.down)held[e.key]=e.hwnd;else held.erase(e.key);}
+        bool alt_was_down=(keyboard[VK_MENU]&0x80)!=0;
+        if(e.key){
+            keyboard[e.key]=e.down?0x80:0;SetKeyboardState(keyboard);if(e.down)held[e.key]=e.hwnd;else held.erase(e.key);
+            if(e.key==VK_MENU||alt_was_down||(keyboard[VK_MENU]&0x80)){
+                e.message=e.down?WM_SYSKEYDOWN:WM_SYSKEYUP;if(alt_was_down)e.lparam|=1L<<29;
+            }
+        }
         if(e.message==WM_LBUTTONDOWN||e.message==WM_RBUTTONDOWN||e.message==WM_MBUTTONDOWN){SetFocus(e.hwnd);mouse_held[e.message]=e.hwnd;}
         if(e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP)mouse_held.erase(e.message-1);
         if(e.message>=WM_MOUSEFIRST&&e.message<=WM_MOUSELAST){
@@ -265,7 +276,7 @@ class VisibleVstEditor {
         }
         // Window messages only: no global SendInput, cursor move, clipboard or foreground takeover.
         SendMessageW(e.hwnd,e.message,e.wparam,e.lparam);
-        if(e.message==WM_KEYDOWN){MSG message{};message.hwnd=e.hwnd;message.message=e.message;message.wParam=e.wparam;message.lParam=e.lparam;TranslateMessage(&message);}
+        if(e.message==WM_KEYDOWN||e.message==WM_SYSKEYDOWN){MSG message{};message.hwnd=e.hwnd;message.message=e.message;message.wParam=e.wparam;message.lParam=e.lparam;TranslateMessage(&message);}
     }
     void command(const json& request){
         const auto seq=request.at("sequence").get<std::uint64_t>();
@@ -307,7 +318,7 @@ class VisibleVstEditor {
                 try{command(request);}catch(const Error& e){write(root/"response.json",{{"ok",false},{"sequence",last_sequence},{"error",{{"code",e.code}}}});}
                 catch(...){write(root/"response.json",{{"ok",false},{"sequence",last_sequence},{"error",{{"code","INVALID_ARGUMENT"}}}});}
             }
-            if(!busy){dispatch();if(queue.empty())idle.tick();}
+            if(!busy){for(int n=0;n<16&&!queue.empty();++n)dispatch();if(queue.empty())idle.tick();}
         }catch(...){input_error="EDITOR_FAILED";closed=true;release();}
     }
 public:
