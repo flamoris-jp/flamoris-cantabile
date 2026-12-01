@@ -44,7 +44,7 @@ public:
 };
 class Controller;
 class View final:public CPluginView{
-    Controller& controller;HWND child{},edit{},foreign{},unrelated_private{},popup{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
+    Controller& controller;HWND child{},edit{},foreign{},unrelated_private{},popup{},menu{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
     static INT_PTR CALLBACK dialog_proc(HWND h,UINT message,WPARAM wp,LPARAM){
         if(message==WM_CLOSE||(message==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){DestroyWindow(h);return TRUE;}return FALSE;
@@ -55,7 +55,7 @@ public:
     tresult PLUGIN_API attached(void* parent,FIDString type)override;
     tresult PLUGIN_API removed()override{
         if(secondary.joinable()){while(!secondary_id.load())std::this_thread::yield();PostThreadMessageW(secondary_id.load(),WM_QUIT,0,0);secondary.join();}
-        if(popup)DestroyWindow(popup);if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);if(unrelated_private)DestroyWindow(unrelated_private);return CPluginView::removed();
+        if(menu)DestroyWindow(menu);if(popup)DestroyWindow(popup);if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);if(unrelated_private)DestroyWindow(unrelated_private);return CPluginView::removed();
     }
 };
 class Controller final:public EditController{
@@ -100,6 +100,19 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto self=reinterpret_cast<View*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(self){
+        if(hwnd==self->menu){
+            if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+            if(msg==WM_SETFOCUS){DestroyWindow(hwnd);self->menu=nullptr;return 0;}
+            if(msg==WM_LBUTTONDOWN){SetPropW(hwnd,L"Fixture.Menu.Down",reinterpret_cast<HANDLE>(1));return 0;}
+            if(msg==WM_LBUTTONUP){
+                if(GetPropW(hwnd,L"Fixture.Menu.Down"))SetPropW(self->child,L"Fixture.Menu.Clicked",reinterpret_cast<HANDLE>(1));
+                DestroyWindow(hwnd);self->menu=nullptr;return 0;
+            }
+        }
+        if(msg==WM_KEYDOWN&&wp==VK_F7){
+            HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));
+            self->menu=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"No-focus menu fixture",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);return 0;
+        }
         if(msg==WM_KEYDOWN&&wp==VK_ESCAPE&&hwnd==self->popup){DestroyWindow(hwnd);self->popup=nullptr;return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F10){
             HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));

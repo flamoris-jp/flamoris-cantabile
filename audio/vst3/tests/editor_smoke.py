@@ -97,6 +97,15 @@ def main(worker, plugin):
                 text = ctypes.create_unicode_buffer(256)
                 ctypes.windll.user32.SendMessageW(ctypes.c_void_p(edit),0x000D,256,ctypes.cast(text,ctypes.c_void_p))
                 assert text.value == "Akino 愛乃🦑", repr(text.value)
+                # Menu rejects focus and destroys itself if focus is forced. A real click
+                # must reach both down/up handlers while honoring MA_NOACTIVATE.
+                input_to(window(), [dict(op="click",x=300,y=170,button="left"),dict(op="key_press",key="F7")])
+                menu=wait(lambda: next((x for x in status()["windows"] if x["kind"]=="popup"),None))
+                input_to(menu,[dict(op="click",x=30,y=30,button="left")])
+                wait(lambda: len(status()["windows"])==1)
+                ctypes.windll.user32.GetPropW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p]
+                ctypes.windll.user32.GetPropW.restype=ctypes.c_void_p
+                assert ctypes.windll.user32.GetPropW(child,"Fixture.Menu.Clicked")==1,command("describe")
                 # Same plugin binary + exact class used by the embedded view, without an owner.
                 # A different class from that same binary must remain excluded.
                 input_to(window(), [dict(op="click", x=300, y=170, button="left"), dict(op="key_press", key="F10")])

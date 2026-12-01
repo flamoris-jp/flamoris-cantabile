@@ -70,6 +70,15 @@ system classes and other private classes from the same VST remain excluded.
 Private classes implemented in a separate GUI DLL fail closed and can use local
 sharing instead. No JUCE code is copied into Cantabile.
 
+Mouse-down delivery asks the approved target for its `WM_MOUSEACTIVATE` policy.
+`MA_NOACTIVATE` preserves the existing focus instead of forcing focus onto a
+menu. Activation-and-eat results suppress that down event. Window provenance and
+identity are rechecked after the activation/focus callbacks. Diagnostics record
+`activation_result` and `focus_requested` without mouse coordinates or content.
+This addresses a separately measured case where the File popup became visible
+but disappeared before Import received its click. Commercial acceptance of this
+activation path remains separate from the synthetic no-focus menu regression.
+
 An unowned native file dialog may have neither an owner link nor the editor
 thread. To share exactly that window:
 

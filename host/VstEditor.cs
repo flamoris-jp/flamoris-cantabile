@@ -146,6 +146,8 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
             input_trace = trace.EnumerateArray().Select(t => new { message = t.GetProperty("message").GetUInt32(),
                 target_class = Text(t,"target_class"), focus_matches_target = t.GetProperty("focus_matches_target").GetBoolean(),
                 focus_fallback = t.GetProperty("focus_fallback").GetBoolean(), route = Text(t,"route",32),
+                activation_result = t.TryGetProperty("activation_result",out var activation) ? activation.GetInt32() : 0,
+                focus_requested = t.TryGetProperty("focus_requested",out var requested) && requested.GetBoolean(),
                 target_is_child = t.GetProperty("target_is_child").GetBoolean() }).ToArray()
         });
     }

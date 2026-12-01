@@ -404,7 +404,19 @@ class VisibleVstEditor {
                 e.message=e.down?WM_SYSKEYDOWN:WM_SYSKEYUP;if(alt_was_down)e.lparam|=1L<<29;
             }
         }
-        if(e.message==WM_LBUTTONDOWN||e.message==WM_RBUTTONDOWN||e.message==WM_MBUTTONDOWN){SetFocus(e.hwnd);mouse_held[e.message]=e.hwnd;}
+        int activation=0;bool focus_requested=false;
+        if(e.message==WM_LBUTTONDOWN||e.message==WM_RBUTTONDOWN||e.message==WM_MBUTTONDOWN){
+            // Match the target's native mouse activation policy. JUCE menus deliberately
+            // reject focus; forcing it can destroy the menu before its click is delivered.
+            activation=static_cast<int>(SendMessageW(e.hwnd,WM_MOUSEACTIVATE,
+                reinterpret_cast<WPARAM>(GetAncestor(e.hwnd,GA_ROOT)),MAKELPARAM(HTCLIENT,e.message)));
+            if(activation!=MA_NOACTIVATE&&activation!=MA_NOACTIVATEANDEAT){focus_requested=true;SetFocus(e.hwnd);}
+            if(!owns(e.hwnd)||!owns(input_window)||reinterpret_cast<ULONG_PTR>(GetPropW(input_window,identity_property))!=input_identity){
+                input_error="EDITOR_TARGET_LOST";release();return;
+            }
+            if(activation==MA_ACTIVATEANDEAT||activation==MA_NOACTIVATEANDEAT)return;
+            mouse_held[e.message]=e.hwnd;
+        }
         if(e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP)mouse_held.erase(e.message-1);
         if(e.message>=WM_MOUSEFIRST&&e.message<=WM_MOUSELAST){
             if(keyboard[VK_SHIFT]&0x80)e.wparam|=MK_SHIFT;if(keyboard[VK_CONTROL]&0x80)e.wparam|=MK_CONTROL;
@@ -416,7 +428,8 @@ class VisibleVstEditor {
         auto trace=[&](const char* route){
             json record={{"message",e.message},{"target_class",window_class(e.hwnd)},
                 {"focus_matches_target",GetFocus()==e.hwnd},{"focus_fallback",focus_fallback},
-                {"target_is_child",GetAncestor(e.hwnd,GA_ROOT)!=e.hwnd},{"route",route}};
+                {"target_is_child",GetAncestor(e.hwnd,GA_ROOT)!=e.hwnd},{"route",route},
+                {"activation_result",activation},{"focus_requested",focus_requested}};
             if(input_trace.size()>=16)input_trace.erase(input_trace.begin());input_trace.push_back(record);
         };
         if(e.message==WM_KEYDOWN||e.message==WM_SYSKEYDOWN){
