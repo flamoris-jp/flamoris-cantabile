@@ -7,6 +7,7 @@ licenses; this document does not relicense them or separately supplied music.
 | --- | --- | --- |
 | nlohmann/json 3.11+ | Native project/command JSON | MIT, https://github.com/nlohmann/json |
 | Flamoris.Mcp.Core 1.4.0 | Shared MCP connection, grants and typed operation adapter | Apache-2.0, https://github.com/flamoris-jp/flamoris-mcp-core |
+| FLAMORIS Capture source at e80316d3d34a17d27574392383c65974f2e38190 | Windows VST editor screenshots through the existing Core/Windows libraries | Apache-2.0, https://github.com/flamoris-jp/flamoris-capture; helper package includes its license |
 | Flamoris.Logging | Shared diagnostics, dependency of MCP Core | Apache-2.0, https://github.com/flamoris-jp/flamoris-logging |
 | ModelContextProtocol SDK and .NET runtime | Official protocol implementation via shared Core | Preserve the notices shipped by the restored packages and runtime |
 | FluidSynth | Separately loaded synthesis library in the audio worker | LGPL-2.1-or-later; https://github.com/FluidSynth/fluidsynth |
