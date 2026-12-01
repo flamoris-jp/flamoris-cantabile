@@ -87,7 +87,7 @@ class VisibleVstEditor {
     std::deque<Input> queue;
     std::map<int,HWND> held;
     std::map<UINT,HWND> mouse_held;
-    HWND input_window{};std::string input_geometry;
+    HWND input_window{};std::string input_geometry;ULONG_PTR input_identity=0;
     BYTE keyboard[256]{};
     std::string input_error;
     Clock::time_point started=Clock::now(),last_input=Clock::now();
@@ -176,7 +176,7 @@ class VisibleVstEditor {
         LPARAM bits=1|(static_cast<LPARAM>(MapVirtualKeyW(k,MAPVK_VK_TO_VSC))<<16);
         if(k==VK_LEFT||k==VK_RIGHT||k==VK_UP||k==VK_DOWN||k==VK_INSERT||k==VK_DELETE||k==VK_HOME||k==VK_END||k==VK_PRIOR||k==VK_NEXT)bits|=1L<<24;
         if(!down)bits|=static_cast<LPARAM>(3)<<30;
-        queue.push_back({h,down?WM_KEYDOWN:WM_KEYUP,static_cast<WPARAM>(k),bits,k,down,true});
+        queue.push_back({h,static_cast<UINT>(down?WM_KEYDOWN:WM_KEYUP),static_cast<WPARAM>(k),bits,k,down,true});
     }
     void mouse(HWND top,int x,int y,UINT msg,WPARAM flags=0,HWND fixed=nullptr){
         HWND h=hit(top,x,y);if(fixed){if(!owns(fixed))fail("EDITOR_TARGET_LOST","Drag target lost");h=fixed;}
@@ -185,9 +185,10 @@ class VisibleVstEditor {
     }
     void enqueue(const json& request){
         if(busy||!queue.empty())fail("EDITOR_BUSY","Wait for queued input");
-        cantabile::editor::validate(request.at("actions"));
+        ::cantabile::editor::validate(request.at("actions"));
         HWND top=target(request);
         input_window=top;input_geometry=request["geometry"].get<std::string>();
+        input_identity=windows.at(top).identity;
         const auto previous=queue.size();
         try{
             for(const auto& a:request["actions"]){
@@ -201,8 +202,8 @@ class VisibleVstEditor {
                         std::wstring text(n,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),static_cast<int>(s.size()),text.data(),n);
                         for(wchar_t c:text)queue.push_back({h,WM_CHAR,static_cast<WPARAM>(c=='\n'?L'\r':c),1,0,false,true});
                     }else{
-                        int k=cantabile::editor::key_code(a["key"].get<std::string>());std::vector<int> mods;
-                        if(a.contains("modifiers"))for(const auto& m:a["modifiers"]){int v=cantabile::editor::key_code(m.get<std::string>());mods.push_back(v);key(h,v,true);}
+                        int k=::cantabile::editor::key_code(a["key"].get<std::string>());std::vector<int> mods;
+                        if(a.contains("modifiers"))for(const auto& m:a["modifiers"]){int v=::cantabile::editor::key_code(m.get<std::string>());mods.push_back(v);key(h,v,true);}
                         if(op!="key_up")key(h,k,true);if(op!="key_down")key(h,k,false);
                         for(auto it=mods.rbegin();it!=mods.rend();++it)key(h,*it,false);
                     }
@@ -221,7 +222,7 @@ class VisibleVstEditor {
                     int x=a["x"],y=a["y"];
                     if(op=="wheel"){
                         HWND h=hit(top,x,y);POINT p{x,y};ClientToScreen(top,&p);
-                        queue.push_back({h,a.value("horizontal",false)?WM_MOUSEHWHEEL:WM_MOUSEWHEEL,MAKEWPARAM(0,a["delta"].get<int>()),MAKELPARAM(p.x,p.y)});
+                        queue.push_back({h,static_cast<UINT>(a.value("horizontal",false)?WM_MOUSEHWHEEL:WM_MOUSEWHEEL),MAKEWPARAM(0,a["delta"].get<int>()),MAKELPARAM(p.x,p.y)});
                     }else if(op=="mouse_move")mouse(top,x,y,WM_MOUSEMOVE,0,mouse_held.empty()?nullptr:mouse_held.begin()->second);
                     else{
                         if(op!="mouse_up")mouse(top,x,y,down,mask);
@@ -252,7 +253,7 @@ class VisibleVstEditor {
         }
         const bool release_event=e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP;
         if(!owns(e.hwnd)||!IsWindowVisible(e.hwnd)||(!IsWindowEnabled(e.hwnd)&&!release_event)){input_error="EDITOR_TARGET_LOST";release();return;}
-        if(!release_event&&(!owns(input_window)||geometry(input_window)["geometry"]!=input_geometry)){input_error="EDITOR_STALE_FRAME";release();return;}
+        if(!release_event&&(!owns(input_window)||reinterpret_cast<ULONG_PTR>(GetPropW(input_window,identity_property))!=input_identity||geometry(input_window)["geometry"]!=input_geometry)){input_error="EDITOR_STALE_FRAME";release();return;}
         if(e.key){keyboard[e.key]=e.down?0x80:0;SetKeyboardState(keyboard);if(e.down)held[e.key]=e.hwnd;else held.erase(e.key);}
         if(e.message==WM_LBUTTONDOWN||e.message==WM_RBUTTONDOWN||e.message==WM_MBUTTONDOWN){SetFocus(e.hwnd);mouse_held[e.message]=e.hwnd;}
         if(e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP)mouse_held.erase(e.message-1);
