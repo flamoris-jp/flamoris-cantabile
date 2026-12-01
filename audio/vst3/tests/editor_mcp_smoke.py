@@ -42,6 +42,9 @@ def main(worker, plugin, core):
             listing=client.tool("vst_editor_windows",args)
             assert len(listing["windows"])==1 and listing["windows"][0]["kind"]=="editor",listing
             assert "handle" not in str(listing).lower(),listing
+            diagnostic = listing["diagnostics"]
+            assert diagnostic["scope"] == "worker_process_metadata_only" and diagnostic["candidates"], listing
+            assert all("window_id" not in c and "title" not in c for c in diagnostic["candidates"]), listing
             # Controlled fixture stimulus: no desktop enumeration or input to another application.
             top=user.FindWindowW("CantabileVstEditor",None)
             child=user.FindWindowExW(top,None,"CantabileEditorFixture",None)

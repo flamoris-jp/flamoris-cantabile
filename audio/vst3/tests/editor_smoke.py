@@ -55,6 +55,20 @@ def main(worker, plugin):
             try:
                 wait(status)
                 assert len(status()["windows"]) == 1, status()  # Unrelated same-process top-level window excluded.
+                def secondary_diagnostics():
+                    d = command("describe")["diagnostics"]
+                    return d if len([c for c in d["candidates"] if not c["same_editor_thread"]]) >= 2 else None
+                diagnostic = wait(secondary_diagnostics)
+                candidates = diagnostic["candidates"]
+                editor_id = next(c["diagnostic_id"] for c in candidates if c["is_editor"])
+                owned = next(c for c in candidates if not c["same_editor_thread"] and c["root_owner"] == editor_id)
+                unowned = next(c for c in candidates if not c["same_editor_thread"] and c["root_owner"] != editor_id)
+                assert owned["exclusion_reasons"] == ["different_thread"], owned
+                assert "no_editor_owner_chain" in unowned["exclusion_reasons"], unowned
+                assert all(not c["target_listed"] and not c["ownership_allowed"] for c in (owned, unowned))
+                assert all("handle" not in c and "title" not in c and "window_id" not in c for c in candidates)
+                denied = command("input", window_id=owned["diagnostic_id"], geometry="", actions=[dict(op="key_press", key="Escape")])
+                assert not denied["ok"] and denied["error"]["code"] == "EDITOR_TARGET_LOST", denied
                 w = window()
                 bad = command("input", window_id=w["window_id"], geometry="stale", actions=[dict(op="key_press", key="F5")])
                 assert not bad["ok"] and bad["error"]["code"] == "EDITOR_STALE_FRAME", bad
@@ -73,6 +87,8 @@ def main(worker, plugin):
                 text = ctypes.create_unicode_buffer(256)
                 ctypes.windll.user32.SendMessageW(ctypes.c_void_p(edit),0x000D,256,ctypes.cast(text,ctypes.c_void_p))
                 assert text.value == "Akino 愛乃🦑", repr(text.value)
+                trace = command("describe")["diagnostics"]["input_trace"]
+                assert trace and all("key" not in t and "text" not in t and "handle" not in t for t in trace), trace
                 # Native button -> controller performEdit -> audio processor -> persisted standard state.
                 input_to(window(), [dict(op="click", x=50, y=75, button="left")])
                 assert command("snapshot")["ok"]
@@ -83,6 +99,8 @@ def main(worker, plugin):
                 input_to(window(), [dict(op="click", x=300, y=170, button="left"), dict(op="key_press", key="F6")])
                 wait(lambda: any(v["kind"] == "popup" for v in status()["windows"]))
                 popup = window("popup")
+                popup_diagnostic = command("describe")["diagnostics"]["candidates"]
+                assert any(c["class_name"] == "#32770" and c["target_listed"] and c["root_owner"] == editor_id for c in popup_diagnostic)
                 input_to(popup, [dict(op="key_press", key="Escape")])
                 wait(lambda: len(status()["windows"]) == 1)
                 # Held modifiers, explicit down/up and bounded drag/wheel/double click paths.

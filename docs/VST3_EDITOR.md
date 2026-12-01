@@ -43,6 +43,51 @@ capture replaces the previous frame ID. Commit GUI state explicitly, then use
 `project_save` to persist it. Replacing state clears stale shelf/performance
 identity. Arbitrary GUI actions are not native Undo entries; state commit is.
 
+### Window and input diagnostics
+
+`vst_editor_windows` also returns `diagnostics` (version 1). Tool count and input
+schemas are unchanged. On each explicit listing, the worker observes at most 128
+of its own top-level/child windows across threads. Other processes are filtered
+before retaining metadata. This scan is not performed by the regular status
+timer and never adds a window to the screenshot/input allowlist.
+
+Candidates report class, thread, visibility/enabled state, parent, owner, root,
+root owner and menu owner. Relations use response-local `d...` diagnostic IDs;
+`none` means no relation and `outside_snapshot` means a relation not present in
+this bounded snapshot. Diagnostic IDs cannot be used as `window_id`. Numeric
+process/thread IDs identify only the isolated worker; native handles, titles,
+file paths and window contents are not returned. `truncated` flags an incomplete
+snapshot. The host explicitly projects allowed metadata fields.
+
+| Field/reason | Meaning |
+| --- | --- |
+| `ownership_allowed` | Current `owns()` result, before visibility/list registration |
+| `legacy_enumerated` | Eligible for current thread-only top-level enumeration |
+| `target_listed` | Present in the operational window list |
+| `different_thread` | Window is on another thread; still excluded from input |
+| `no_editor_owner_chain` | No root-owner/menu-owner relationship to this editor |
+| `hidden` | Window is invisible |
+| `child_not_enumerated` | Child control, not a separately listed top-level target |
+| `registration_failed_or_limit` | Otherwise eligible, but identity registration/64-window limit excluded it |
+
+`gui` reports the editor thread's active/focused/capture/menu-owner relations
+and native GUI flags. `input_trace` contains the last batch's final 16 dispatched
+messages: message type, target class, focus match/fallback, child status and route
+(`window_message` or `native_dialog`). It excludes key values, typed text and
+coordinates. It records routing, not vendor success. Existing `pending_inputs`
+and `last_input_error` remain authoritative for queue/error state.
+
+For a missing import dialog, compare listings before opening it, while it is
+open and after closing it. If remote menu activation fails, open the dialog
+manually once to measure its relationship independently. For menu/shortcut
+failures, capture the editor, send one action, drain the queue and inspect the
+trace and a new screenshot. Do not infer that finding a dialog fixes menu input.
+
+Synthesizer V Studio 2 Plugin import/menu compatibility is under investigation.
+This diagnostic change preserves the current same-thread/owner policy; it does
+not claim that commercial dialogs or menu input have been fixed. Cross-process
+windows remain outside this diagnostic scope.
+
 Audio processing runs with transport stopped while the editor is open, passing
 GUI parameter changes to the processor and discarding audio. This is not live
 sound-card monitoring. To collect generated notes, select the vendor's MIDI Out
@@ -97,7 +142,8 @@ process/output/workspace quotas apply. UI input is suspended during MIDI capture
 Portable tests exercise actual closed input decoding and prohibited keys/points.
 The stdio regression verifies SDK image blocks and error exclusion. Windows CI
 uses an original synthetic VST3 to exercise native text, mouse generation, owned
-modal operation, unrelated-window exclusion, stale geometry, processor state and
+modal operation, cross-thread owned/unowned diagnostic candidates and denied
+diagnostic-ID input, unrelated-window exclusion, stale geometry, processor state and
 same-instance MIDI output. Fixtures are not packaged as instruments. Commercial
 Melody Sauce, Virtual Pianist and Kontakt, vendor popup styles, mixed DPI and
 physical WGC screenshots still need workstation acceptance.

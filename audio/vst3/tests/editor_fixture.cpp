@@ -9,6 +9,8 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include <string>
+#include <thread>
+#include <atomic>
 #define NOMINMAX
 #include <windows.h>
 using namespace Steinberg;using namespace Steinberg::Vst;
@@ -42,13 +44,16 @@ public:
 };
 class Controller;
 class View final:public CPluginView{
-    Controller& controller;HWND child{},edit{},foreign{};
+    Controller& controller;HWND child{},edit{},foreign{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
 public:
     explicit View(Controller& c):controller(c){rect={0,0,400,220};}
     tresult PLUGIN_API isPlatformTypeSupported(FIDString t)override{return std::string(t)==kPlatformTypeHWND?kResultTrue:kResultFalse;}
     tresult PLUGIN_API attached(void* parent,FIDString type)override;
-    tresult PLUGIN_API removed()override{if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);return CPluginView::removed();}
+    tresult PLUGIN_API removed()override{
+        if(secondary.joinable()){while(!secondary_id.load())std::this_thread::yield();PostThreadMessageW(secondary_id.load(),WM_QUIT,0,0);secondary.join();}
+        if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);return CPluginView::removed();
+    }
 };
 class Controller final:public EditController{
 public:
@@ -67,6 +72,15 @@ tresult View::attached(void* parent,FIDString type){
     CreateWindowExW(0,L"BUTTON",L"Generate",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,60,140,35,child,reinterpret_cast<HMENU>(12),wc.hInstance,nullptr);
     // Same-process unrelated top-level window must never become a target.
     foreign=CreateWindowExW(0,L"STATIC",L"Unrelated fixture window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
+    // Cross-thread owned and unowned windows are diagnostic candidates, never input targets.
+    secondary=std::thread([this,parent]{
+        MSG msg{};PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
+        secondary_id=GetCurrentThreadId();
+        HWND owned=CreateWindowExW(0,L"STATIC",L"Owned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
+        HWND unowned=CreateWindowExW(0,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        if(owned)DestroyWindow(owned);if(unowned)DestroyWindow(unowned);
+    });
     return child?kResultOk:kResultFalse;
 }
 LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){

@@ -90,6 +90,8 @@ class VisibleVstEditor {
     HWND input_window{};std::string input_geometry;ULONG_PTR input_identity=0;
     BYTE keyboard[256]{};
     std::string input_error;
+    // Metadata only: never retain key values, text, coordinates or window titles.
+    json input_trace=json::array();
     Clock::time_point started=Clock::now(),last_input=Clock::now();
     fs::path root;
     static constexpr const wchar_t* identity_property=L"FLAMORIS.Cantabile.Editor.Window";
@@ -137,14 +139,68 @@ class VisibleVstEditor {
         return {{"left",p.x},{"top",p.y},{"width",width},{"height",height},{"dpi",dpi},{"enabled",IsWindowEnabled(h)!=FALSE},
             {"geometry",std::to_string(p.x)+":"+std::to_string(p.y)+":"+std::to_string(width)+":"+std::to_string(height)+":"+std::to_string(dpi)+":"+std::to_string(IsWindowEnabled(h))}};
     }
-    json describe(){
+    static std::string window_class(HWND h){
+        wchar_t name[128]{};int n=GetClassNameW(h,name,128);
+        if(n<=0)return "";
+        int bytes=WideCharToMultiByte(CP_UTF8,0,name,n,nullptr,0,nullptr,nullptr);
+        std::string result(bytes,'\0');WideCharToMultiByte(CP_UTF8,0,name,n,result.data(),bytes,nullptr,nullptr);return result;
+    }
+    struct DiagnosticSnapshot { std::vector<HWND> handles; bool truncated=false; };
+    static BOOL CALLBACK diagnostic_candidate(HWND h,LPARAM value){
+        auto& snapshot=*reinterpret_cast<DiagnosticSnapshot*>(value);DWORD pid=0;GetWindowThreadProcessId(h,&pid);
+        if(pid!=GetCurrentProcessId())return TRUE; // No foreign metadata, titles or handles are retained.
+        if(snapshot.handles.size()>=128){snapshot.truncated=true;return FALSE;}
+        snapshot.handles.push_back(h);return TRUE;
+    }
+    static BOOL CALLBACK diagnostic_top(HWND h,LPARAM value){
+        DWORD pid=0;GetWindowThreadProcessId(h,&pid);if(pid!=GetCurrentProcessId())return TRUE;
+        if(!diagnostic_candidate(h,value))return FALSE;
+        EnumChildWindows(h,diagnostic_candidate,value);
+        return !reinterpret_cast<DiagnosticSnapshot*>(value)->truncated;
+    }
+    json diagnostics()const{
+        DiagnosticSnapshot snapshot;EnumWindows(diagnostic_top,reinterpret_cast<LPARAM>(&snapshot));
+        // IDs live only in this response and cannot be used as screenshot/input targets.
+        std::map<HWND,std::string> refs;
+        for(auto h:snapshot.handles)refs[h]="d"+std::to_string(refs.size()+1);
+        auto ref=[&](HWND h)->std::string{if(!h)return "none";auto it=refs.find(h);return it==refs.end()?"outside_snapshot":it->second;};
+        json candidates=json::array();
+        for(auto h:snapshot.handles){
+            DWORD pid=0;auto thread=GetWindowThreadProcessId(h,&pid);
+            if(!IsWindow(h)||pid!=GetCurrentProcessId())continue;
+            bool same_thread=thread==GetCurrentThreadId(),visible=IsWindowVisible(h)!=FALSE;
+            bool top=!(GetWindowLongPtrW(h,GWL_STYLE)&WS_CHILD),allowed=owns(h);
+            HWND root_owner=GetAncestor(h,GA_ROOTOWNER);GUITHREADINFO gui{sizeof(gui)};
+            bool menu=window_class(h)=="#32768"&&GetGUIThreadInfo(thread,&gui)&&gui.hwndMenuOwner&&
+                (gui.hwndMenuOwner==frame->window||GetAncestor(gui.hwndMenuOwner,GA_ROOTOWNER)==frame->window);
+            json reasons=json::array();
+            if(!same_thread)reasons.push_back("different_thread");
+            if(h!=frame->window&&root_owner!=frame->window&&!menu)reasons.push_back("no_editor_owner_chain");
+            if(!visible)reasons.push_back("hidden");
+            if(!top)reasons.push_back("child_not_enumerated");
+            if(allowed&&visible&&top&&!windows.contains(h))reasons.push_back("registration_failed_or_limit");
+            candidates.push_back({{"diagnostic_id",ref(h)},{"class_name",window_class(h)},{"thread_id",thread},
+                {"same_editor_thread",same_thread},{"is_editor",h==frame->window},{"top_level",top},{"visible",visible},
+                {"enabled",IsWindowEnabled(h)!=FALSE},{"owner",ref(GetWindow(h,GW_OWNER))},{"parent",ref(GetAncestor(h,GA_PARENT))},
+                {"root",ref(GetAncestor(h,GA_ROOT))},{"root_owner",ref(root_owner)},{"menu_owner",ref(gui.hwndMenuOwner)},
+                {"ownership_allowed",allowed},{"legacy_enumerated",same_thread&&top},
+                {"target_listed",allowed&&visible&&top&&windows.contains(h)},{"exclusion_reasons",reasons}});
+        }
+        GUITHREADINFO gui{sizeof(gui)};bool available=GetGUIThreadInfo(GetCurrentThreadId(),&gui)!=FALSE;
+        return {{"version",1},{"scope","worker_process_metadata_only"},{"worker_process_id",GetCurrentProcessId()},
+            {"editor_thread_id",GetCurrentThreadId()},{"truncated",snapshot.truncated},{"candidates",candidates},
+            {"gui",{{"available",available},{"flags",gui.flags},{"active",ref(gui.hwndActive)},{"focus",ref(gui.hwndFocus)},
+                {"capture",ref(gui.hwndCapture)},{"menu_owner",ref(gui.hwndMenuOwner)}}},{"input_trace",input_trace}};
+    }
+    json describe(bool diagnostic=false){
         std::erase_if(windows,[&](const auto& pair){return !owns(pair.first)||!IsWindowVisible(pair.first)||
             reinterpret_cast<ULONG_PTR>(GetPropW(pair.first,identity_property))!=pair.second.identity;});
         EnumThreadWindows(GetCurrentThreadId(),enumerate,reinterpret_cast<LPARAM>(this));
         json list=json::array();
         for(const auto& [h,w]:windows){auto v=geometry(h);v["window_id"]=w.id;v["kind"]=h==frame->window?"editor":"popup";
             v["handle"]=static_cast<std::uint64_t>(reinterpret_cast<ULONG_PTR>(h)); list.push_back(v);}
-        return {{"ok",true},{"windows",list},{"busy",busy},{"pending_inputs",queue.size()},{"last_input_error",input_error}};
+        json result={{"ok",true},{"windows",list},{"busy",busy},{"pending_inputs",queue.size()},{"last_input_error",input_error}};
+        if(diagnostic)result["diagnostics"]=diagnostics();return result;
     }
     void write(const fs::path& path,const json& data){
         const auto temp=path.string()+".tmp";
@@ -236,7 +292,7 @@ class VisibleVstEditor {
                 }
             }
             if(queue.size()>4096)fail("EDITOR_INPUT_LIMIT","Too many input events");
-            input_error.clear();last_input=Clock::now();
+            input_error.clear();input_trace=json::array();last_input=Clock::now();
         }catch(...){while(queue.size()>previous)queue.pop_back();release();throw;}
     }
     void release(){
@@ -250,11 +306,12 @@ class VisibleVstEditor {
     void dispatch(){
         if(queue.empty())return;
         auto e=queue.front();queue.pop_front();
+        bool focus_fallback=false;
         if(e.focused){
             if(!e.down&&e.key&&held.contains(e.key))e.hwnd=held[e.key];
             else{
                 HWND focused=GetFocus();
-                if(!owns(focused)||GetAncestor(focused,GA_ROOT)!=input_window){focused=hit(input_window,1,1);SetFocus(focused);}
+                if(!owns(focused)||GetAncestor(focused,GA_ROOT)!=input_window){focus_fallback=true;focused=hit(input_window,1,1);SetFocus(focused);}
                 e.hwnd=focused;
             }
         }
@@ -282,13 +339,20 @@ class VisibleVstEditor {
             if(mouse_held.contains(WM_MBUTTONDOWN))e.wparam|=MK_MBUTTON;
         }
         // Window messages only: no global SendInput, cursor move, clipboard or foreground takeover.
+        auto trace=[&](const char* route){
+            json record={{"message",e.message},{"target_class",window_class(e.hwnd)},
+                {"focus_matches_target",GetFocus()==e.hwnd},{"focus_fallback",focus_fallback},
+                {"target_is_child",GetAncestor(e.hwnd,GA_ROOT)!=e.hwnd},{"route",route}};
+            if(input_trace.size()>=16)input_trace.erase(input_trace.begin());input_trace.push_back(record);
+        };
         if(e.message==WM_KEYDOWN||e.message==WM_SYSKEYDOWN){
             HWND top=GetAncestor(e.hwnd,GA_ROOT);wchar_t name[32]{};GetClassNameW(top,name,32);
             if(std::wstring(name)==L"#32770"){
                 MSG message{};message.hwnd=e.hwnd;message.message=e.message;message.wParam=e.wparam;message.lParam=e.lparam;
-                if(IsDialogMessageW(top,&message))return; // Native dialog Tab, Enter and Escape routing.
+                if(IsDialogMessageW(top,&message)){trace("native_dialog");return;} // Native dialog Tab, Enter and Escape routing.
             }
         }
+        trace("window_message");
         SendMessageW(e.hwnd,e.message,e.wparam,e.lparam);
         if(e.message==WM_KEYDOWN||e.message==WM_SYSKEYDOWN){MSG message{};message.hwnd=e.hwnd;message.message=e.message;message.wParam=e.wparam;message.lParam=e.lparam;TranslateMessage(&message);}
     }
@@ -296,7 +360,7 @@ class VisibleVstEditor {
         const auto seq=request.at("sequence").get<std::uint64_t>();
         if(seq!=last_sequence+1)fail("EDITOR_SEQUENCE","Stale editor request");last_sequence=seq;
         auto op=request.at("op").get<std::string>();json response;
-        if(op=="describe")response=describe();
+        if(op=="describe")response=describe(true);
         else if(op=="input"){enqueue(request);response={{"ok",true},{"queued",queue.size()}};}
         else if(op=="close"){closed=true;release();response={{"ok",true},{"closed",true}};}
         else if(op=="snapshot"||op=="capture"){
