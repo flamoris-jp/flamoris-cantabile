@@ -574,6 +574,7 @@ json run(const Options& options) {
     if (options.scripting) request = validate_script(options);
     if (options.kontakt_prepare) request = validate_kontakt_request(options);
 #ifdef _WIN32
+    if(options.editor) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     struct Com {
         HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         ~Com() { if (SUCCEEDED(result)) CoUninitialize(); }
