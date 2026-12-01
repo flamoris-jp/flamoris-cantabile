@@ -118,6 +118,11 @@ def main(worker, plugin):
                 wait(lambda: window()["geometry"] != old["geometry"])
                 bad = command("input", window_id=old["window_id"],geometry=old["geometry"],actions=[dict(op="key_press",key="F5")])
                 assert not bad["ok"] and bad["error"]["code"] == "EDITOR_STALE_FRAME", bad
+                input_to(window(), [dict(op="key_press",key="F9")])
+                bounded = command("describe")["diagnostics"]
+                assert bounded["truncated"] and len(bounded["candidates"]) <= 128, bounded
+                assert bounded["candidates"][0]["is_editor"], bounded
+                assert any(not c["same_editor_thread"] for c in bounded["candidates"]), bounded
                 assert command("close")["ok"]
                 assert process.wait(timeout=10) == 0
             finally:

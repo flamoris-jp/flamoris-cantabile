@@ -149,17 +149,16 @@ class VisibleVstEditor {
     static BOOL CALLBACK diagnostic_candidate(HWND h,LPARAM value){
         auto& snapshot=*reinterpret_cast<DiagnosticSnapshot*>(value);DWORD pid=0;GetWindowThreadProcessId(h,&pid);
         if(pid!=GetCurrentProcessId())return TRUE; // No foreign metadata, titles or handles are retained.
+        if(std::find(snapshot.handles.begin(),snapshot.handles.end(),h)!=snapshot.handles.end())return TRUE;
         if(snapshot.handles.size()>=128){snapshot.truncated=true;return FALSE;}
         snapshot.handles.push_back(h);return TRUE;
     }
-    static BOOL CALLBACK diagnostic_top(HWND h,LPARAM value){
-        DWORD pid=0;GetWindowThreadProcessId(h,&pid);if(pid!=GetCurrentProcessId())return TRUE;
-        if(!diagnostic_candidate(h,value))return FALSE;
-        EnumChildWindows(h,diagnostic_candidate,value);
-        return !reinterpret_cast<DiagnosticSnapshot*>(value)->truncated;
-    }
     json diagnostics()const{
-        DiagnosticSnapshot snapshot;EnumWindows(diagnostic_top,reinterpret_cast<LPARAM>(&snapshot));
+        DiagnosticSnapshot snapshot;auto data=reinterpret_cast<LPARAM>(&snapshot);
+        diagnostic_candidate(frame->window,data); // Always retain the editor relation anchor.
+        EnumWindows(diagnostic_candidate,data); // Prioritize dialogs before potentially large control trees.
+        const auto top_count=snapshot.handles.size();
+        for(std::size_t i=0;i<top_count&&!snapshot.truncated;++i)EnumChildWindows(snapshot.handles[i],diagnostic_candidate,data);
         // IDs live only in this response and cannot be used as screenshot/input targets.
         std::map<HWND,std::string> refs;
         for(auto h:snapshot.handles)refs[h]="d"+std::to_string(refs.size()+1);

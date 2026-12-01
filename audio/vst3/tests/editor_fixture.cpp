@@ -90,6 +90,7 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(msg==WM_KEYDOWN&&wp==VK_F5){self->controller.generate();return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F6){MessageBoxW(GetAncestor(hwnd,GA_ROOT),L"Owned synthetic popup",L"Fixture",MB_OKCANCEL);return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F8){HWND top=GetAncestor(hwnd,GA_ROOT);RECT r{};GetWindowRect(top,&r);SetWindowPos(top,nullptr,r.left+20,r.top+20,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F9){for(int n=0;n<140;++n)CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);return 0;}
         if(msg==WM_COMMAND&&LOWORD(wp)==12&&HIWORD(wp)==BN_CLICKED){self->controller.generate();return 0;}
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
