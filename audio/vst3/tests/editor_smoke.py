@@ -60,7 +60,7 @@ def main(worker, plugin):
                     editor = next(c["diagnostic_id"] for c in d["candidates"] if c["is_editor"])
                     secondary = [c for c in d["candidates"] if not c["same_editor_thread"] and c["visible"]
                                  and c["top_level"] and c["class_name"].lower() == "static"]
-                    return d if any(c["root_owner"] == editor for c in secondary) and any(c["root_owner"] != editor for c in secondary) else None
+                    return d if any(c["root_owner"] == editor for c in secondary) and any(c["owner"] == editor and c["root_owner"] != editor for c in secondary) and any(c["owner"] == "none" for c in secondary) else None
                 try:
                     diagnostic = wait(secondary_diagnostics)
                 except AssertionError:
@@ -68,10 +68,12 @@ def main(worker, plugin):
                 candidates = diagnostic["candidates"]
                 editor_id = next(c["diagnostic_id"] for c in candidates if c["is_editor"])
                 owned = next(c for c in candidates if not c["same_editor_thread"] and c["root_owner"] == editor_id)
-                unowned = next(c for c in candidates if not c["same_editor_thread"] and c["root_owner"] != editor_id)
+                unowned = next(c for c in candidates if not c["same_editor_thread"] and c["top_level"] and c["visible"] and c["class_name"].lower() == "static" and c["owner"] == "none")
+                overlapped = next(c for c in candidates if not c["same_editor_thread"] and c["owner"] == editor_id and c["root_owner"] != editor_id)
                 assert owned["exclusion_reasons"] == ["different_thread"], owned
                 assert "no_editor_owner_chain" in unowned["exclusion_reasons"], unowned
-                assert all(not c["target_listed"] and not c["ownership_allowed"] for c in (owned, unowned))
+                assert overlapped["owner_chain_reaches_editor"] and "root_owner_mismatch" in overlapped["exclusion_reasons"], overlapped
+                assert all(not c["target_listed"] and not c["ownership_allowed"] for c in (owned, unowned, overlapped))
                 assert all("handle" not in c and "title" not in c and "window_id" not in c for c in candidates)
                 denied = command("input", window_id=owned["diagnostic_id"], geometry="", actions=[dict(op="key_press", key="Escape")])
                 assert not denied["ok"] and denied["error"]["code"] == "EDITOR_TARGET_LOST", denied

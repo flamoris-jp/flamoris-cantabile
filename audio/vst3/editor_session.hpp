@@ -169,12 +169,19 @@ class VisibleVstEditor {
             if(!IsWindow(h)||pid!=GetCurrentProcessId())continue;
             bool same_thread=thread==GetCurrentThreadId(),visible=IsWindowVisible(h)!=FALSE;
             bool top=!(GetWindowLongPtrW(h,GWL_STYLE)&WS_CHILD),allowed=owns(h);
+            bool owner_chain=false;HWND ancestor=GetAncestor(h,GA_ROOT);
+            for(int depth=0;ancestor&&depth<32;++depth){
+                DWORD ancestor_pid=0;GetWindowThreadProcessId(ancestor,&ancestor_pid);
+                if(ancestor_pid!=GetCurrentProcessId())break;
+                if(ancestor==frame->window){owner_chain=true;break;}
+                ancestor=GetWindow(ancestor,GW_OWNER);
+            }
             HWND root_owner=GetAncestor(h,GA_ROOTOWNER);GUITHREADINFO gui{sizeof(gui)};
             bool menu=window_class(h)=="#32768"&&GetGUIThreadInfo(thread,&gui)&&gui.hwndMenuOwner&&
                 (gui.hwndMenuOwner==frame->window||GetAncestor(gui.hwndMenuOwner,GA_ROOTOWNER)==frame->window);
             json reasons=json::array();
             if(!same_thread)reasons.push_back("different_thread");
-            if(h!=frame->window&&root_owner!=frame->window&&!menu)reasons.push_back("no_editor_owner_chain");
+            if(h!=frame->window&&root_owner!=frame->window&&!menu)reasons.push_back(owner_chain?"root_owner_mismatch":"no_editor_owner_chain");
             if(!visible)reasons.push_back("hidden");
             if(!top)reasons.push_back("child_not_enumerated");
             if(allowed&&visible&&top&&!windows.contains(h))reasons.push_back("registration_failed_or_limit");
@@ -182,6 +189,7 @@ class VisibleVstEditor {
                 {"same_editor_thread",same_thread},{"is_editor",h==frame->window},{"top_level",top},{"visible",visible},
                 {"enabled",IsWindowEnabled(h)!=FALSE},{"owner",ref(GetWindow(h,GW_OWNER))},{"parent",ref(GetAncestor(h,GA_PARENT))},
                 {"root",ref(GetAncestor(h,GA_ROOT))},{"root_owner",ref(root_owner)},{"menu_owner",ref(gui.hwndMenuOwner)},
+                {"owner_chain_reaches_editor",owner_chain},
                 {"ownership_allowed",allowed},{"legacy_enumerated",same_thread&&top},
                 {"target_listed",allowed&&visible&&top&&windows.contains(h)},{"exclusion_reasons",reasons}});
         }

@@ -132,10 +132,11 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
                 visible = w.GetProperty("visible").GetBoolean(), enabled = w.GetProperty("enabled").GetBoolean(),
                 owner = Text(w,"owner",32), parent = Text(w,"parent",32), root = Text(w,"root",32),
                 root_owner = Text(w,"root_owner",32), menu_owner = Text(w,"menu_owner",32),
+                owner_chain_reaches_editor = w.GetProperty("owner_chain_reaches_editor").GetBoolean(),
                 ownership_allowed = w.GetProperty("ownership_allowed").GetBoolean(),
                 legacy_enumerated = w.GetProperty("legacy_enumerated").GetBoolean(), target_listed = w.GetProperty("target_listed").GetBoolean(),
                 exclusion_reasons = w.GetProperty("exclusion_reasons").EnumerateArray().Select(r => r.GetString()).Where(r =>
-                    r is "different_thread" or "no_editor_owner_chain" or "hidden" or "child_not_enumerated" or "registration_failed_or_limit").Take(5).ToArray()
+                    r is "different_thread" or "no_editor_owner_chain" or "root_owner_mismatch" or "hidden" or "child_not_enumerated" or "registration_failed_or_limit").Take(5).ToArray()
             }).ToArray(),
             gui = new { available = gui.GetProperty("available").GetBoolean(), flags = gui.GetProperty("flags").GetUInt32(),
                 active = Text(gui,"active",32), focus = Text(gui,"focus",32), capture = Text(gui,"capture",32), menu_owner = Text(gui,"menu_owner",32) },

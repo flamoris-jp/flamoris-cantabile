@@ -65,7 +65,9 @@ snapshot. The host explicitly projects allowed metadata fields.
 | `legacy_enumerated` | Eligible for current thread-only top-level enumeration |
 | `target_listed` | Present in the operational window list |
 | `different_thread` | Window is on another thread; still excluded from input |
-| `no_editor_owner_chain` | No root-owner/menu-owner relationship to this editor |
+| `owner_chain_reaches_editor` | Read-only root + `GW_OWNER` chain reaches the editor (same worker process, at most 32 links) |
+| `no_editor_owner_chain` | No observed root-owner/menu-owner or bounded owner-chain relationship to this editor |
+| `root_owner_mismatch` | Explicit ownership chain reaches the editor, but the current `GA_ROOTOWNER` policy does not |
 | `hidden` | Window is invisible |
 | `child_not_enumerated` | Child control, not a separately listed top-level target |
 | `registration_failed_or_limit` | Otherwise eligible, but identity registration/64-window limit excluded it |

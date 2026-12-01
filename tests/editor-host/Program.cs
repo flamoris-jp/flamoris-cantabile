@@ -21,7 +21,7 @@ var editorType=typeof(EditorHost).Assembly.GetType("Flamoris.Cantabile.Host.VstE
 var project=editorType.GetMethod("ProjectDiagnostics",BindingFlags.NonPublic|BindingFlags.Static)!;
 var candidate=new {diagnostic_id="d1",class_name="Fixture",thread_id=2,same_editor_thread=false,is_editor=false,
     top_level=true,visible=true,enabled=true,owner="d2",parent="none",root="d1",root_owner="d2",menu_owner="none",
-    ownership_allowed=false,legacy_enumerated=false,target_listed=false,exclusion_reasons=new[]{"different_thread"},
+    owner_chain_reaches_editor=true,ownership_allowed=false,legacy_enumerated=false,target_listed=false,exclusion_reasons=new[]{"different_thread"},
     handle=123456,title="private title",window_id="wBAD"};
 var native=JsonSerializer.SerializeToElement(new {version=1,scope="untrusted",worker_process_id=1,editor_thread_id=3,truncated=false,
     candidates=new[]{candidate},gui=new{available=true,flags=0,active="d2",focus="d1",capture="none",menu_owner="none",handle=99},

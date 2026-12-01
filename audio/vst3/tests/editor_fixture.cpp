@@ -76,10 +76,11 @@ tresult View::attached(void* parent,FIDString type){
     secondary=std::thread([this,parent]{
         MSG msg{};PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
         secondary_id=GetCurrentThreadId();
-        HWND owned=CreateWindowExW(0,L"STATIC",L"Owned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
-        HWND unowned=CreateWindowExW(0,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        HWND owned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned secondary fixture",WS_POPUP|WS_CAPTION|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
+        HWND overlapped=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned overlapped fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
+        HWND unowned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
-        if(owned)DestroyWindow(owned);if(unowned)DestroyWindow(unowned);
+        if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
     });
     return child?kResultOk:kResultFalse;
 }
