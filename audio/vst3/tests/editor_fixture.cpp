@@ -44,15 +44,18 @@ public:
 };
 class Controller;
 class View final:public CPluginView{
-    Controller& controller;HWND child{},edit{},foreign{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
+    Controller& controller;HWND child{},edit{},foreign{},unrelated_private{},popup{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
+    static INT_PTR CALLBACK dialog_proc(HWND h,UINT message,WPARAM wp,LPARAM){
+        if(message==WM_CLOSE||(message==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){DestroyWindow(h);return TRUE;}return FALSE;
+    }
 public:
     explicit View(Controller& c):controller(c){rect={0,0,400,220};}
     tresult PLUGIN_API isPlatformTypeSupported(FIDString t)override{return std::string(t)==kPlatformTypeHWND?kResultTrue:kResultFalse;}
     tresult PLUGIN_API attached(void* parent,FIDString type)override;
     tresult PLUGIN_API removed()override{
         if(secondary.joinable()){while(!secondary_id.load())std::this_thread::yield();PostThreadMessageW(secondary_id.load(),WM_QUIT,0,0);secondary.join();}
-        if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);return CPluginView::removed();
+        if(popup)DestroyWindow(popup);if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);if(unrelated_private)DestroyWindow(unrelated_private);return CPluginView::removed();
     }
 };
 class Controller final:public EditController{
@@ -65,13 +68,16 @@ public:
 };
 tresult View::attached(void* parent,FIDString type){
     auto r=CPluginView::attached(parent,type);if(r!=kResultOk)return r;
-    WNDCLASSW wc{};wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=proc;wc.lpszClassName=L"CantabileEditorFixture";
+    HMODULE module=nullptr;GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(proc),&module);
+    WNDCLASSW wc{};wc.hInstance=module;wc.lpfnWndProc=proc;wc.lpszClassName=L"CantabileEditorFixture";
     RegisterClassW(&wc);
     child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,0,0,400,220,static_cast<HWND>(parent),nullptr,wc.hInstance,this);
     edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,250,30,child,reinterpret_cast<HMENU>(11),wc.hInstance,nullptr);
     CreateWindowExW(0,L"BUTTON",L"Generate",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,60,140,35,child,reinterpret_cast<HMENU>(12),wc.hInstance,nullptr);
     // Same-process unrelated top-level window must never become a target.
     foreign=CreateWindowExW(0,L"STATIC",L"Unrelated fixture window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
+    wc.lpszClassName=L"CantabileUnrelatedPrivateFixture";RegisterClassW(&wc);
+    unrelated_private=CreateWindowExW(WS_EX_NOACTIVATE,wc.lpszClassName,L"Unrelated private class",WS_POPUP|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
     // Cross-thread owned and unowned windows are diagnostic candidates, never input targets.
     secondary=std::thread([this,parent]{
         MSG msg{};PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
@@ -79,8 +85,14 @@ tresult View::attached(void* parent,FIDString type){
         HWND owned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned secondary fixture",WS_POPUP|WS_CAPTION|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
         HWND overlapped=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned overlapped fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
         HWND unowned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        struct DialogTemplate { DLGTEMPLATE dialog;WORD menu=0,window_class=0,title=0; } t{};
+        t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU;t.dialog.dwExtendedStyle=WS_EX_NOACTIVATE;t.dialog.cx=220;t.dialog.cy=100;
+        HWND native_dialog=CreateDialogIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,nullptr,dialog_proc,0);
+        CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,native_dialog,reinterpret_cast<HMENU>(11),GetModuleHandleW(nullptr),nullptr);
+        CreateWindowExW(0,L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,55,100,30,native_dialog,reinterpret_cast<HMENU>(IDCANCEL),GetModuleHandleW(nullptr),nullptr);
+        ShowWindow(native_dialog,SW_SHOWNOACTIVATE);
         while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
-        if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
+        if(IsWindow(native_dialog))DestroyWindow(native_dialog);if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
     });
     return child?kResultOk:kResultFalse;
 }
@@ -88,6 +100,12 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto self=reinterpret_cast<View*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(self){
+        if(msg==WM_KEYDOWN&&wp==VK_ESCAPE&&hwnd==self->popup){DestroyWindow(hwnd);self->popup=nullptr;return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F10){
+            HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));
+            self->popup=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"Plugin private popup",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);
+            CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,self->popup,reinterpret_cast<HMENU>(11),module,nullptr);return 0;
+        }
         if(msg==WM_KEYDOWN&&wp==VK_F5){self->controller.generate();return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F6){MessageBoxW(GetAncestor(hwnd,GA_ROOT),L"Owned synthetic popup",L"Fixture",MB_OKCANCEL);return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F8){HWND top=GetAncestor(hwnd,GA_ROOT);RECT r{};GetWindowRect(top,&r);SetWindowPos(top,nullptr,r.left+20,r.top+20,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);return 0;}

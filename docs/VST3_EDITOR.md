@@ -45,7 +45,7 @@ identity. Arbitrary GUI actions are not native Undo entries; state commit is.
 
 ### Window and input diagnostics
 
-`vst_editor_windows` also returns `diagnostics` (version 1). Tool count and input
+`vst_editor_windows` also returns `diagnostics` (version 2). Tool count and input
 schemas are unchanged. On each explicit listing, the worker observes at most 128
 of its own top-level/child windows across threads. Other processes are filtered
 before retaining metadata. This scan is not performed by the regular status
@@ -58,6 +58,46 @@ this bounded snapshot. Diagnostic IDs cannot be used as `window_id`. Numeric
 process/thread IDs identify only the isolated worker; native handles, titles,
 file paths and window contents are not returned. `truncated` flags an incomplete
 snapshot. The host explicitly projects allowed metadata fields.
+
+### Plugin popups and locally shared dialogs
+
+An unowned popup on the editor thread is admitted only when its exact native
+class atom, registration module and class procedure match a class used by a
+child of the attached VST view. Both the registration module and procedure must
+resolve to the configured VST3 binary (including its standard x64 bundle path).
+Same process, class-name prefix or shared DLL alone are insufficient. Standard
+system classes and other private classes from the same VST remain excluded.
+Private classes implemented in a separate GUI DLL fail closed and can use local
+sharing instead. No JUCE code is copied into Cantabile.
+
+An unowned native file dialog may have neither an owner link nor the editor
+thread. To share exactly that window:
+
+1. Capture `w1`, list windows, and select the visible diagnostic candidate.
+2. With that fresh main-editor frame, send one `request_window_share` action
+   containing `snapshot_id` and `candidate_id` from the listing. Diagnostic
+   snapshots expire after 30 seconds; screenshots do not replace the snapshot.
+3. The local user verifies the candidate's title in **Share this VST window with
+   AI** and clicks **Share this window** or **Cancel**. The title stays local.
+   The consent UI and all its controls are excluded from automation; main-editor
+   input is disabled while it is pending. The request expires after 60 seconds.
+4. Poll `window_share_status` (`pending`, `accepted`, `cancelled`, `expired` or
+   `target_lost`). After acceptance, list windows to obtain an operational `w...`
+   ID, then capture and operate that window normally.
+
+Consent binds the worker process, thread, native class and a window-lifetime
+property. Closing/replacing the window removes the capability; it is not saved
+in the project. At most 16 additional windows can be locally shared. The request
+must be the only action in its batch and never accepts a raw window handle.
+This is a local user attestation that a previously unlinked window belongs to
+the current VST. The model cannot provide that attestation through MCP.
+
+For an accepted secondary-thread window, input temporarily joins only that
+window's same-process input queue to resolve its focus and keyboard state, then
+detaches. Every message still passes window identity, geometry, visibility,
+enabled-state and ownership/capability checks. There is no foreground-window or
+desktop fallback. Native keyboard state is restored from the bounded virtual
+batch after joining, because Windows resets it on `AttachThreadInput`.
 
 | Field/reason | Meaning |
 | --- | --- |
@@ -85,10 +125,12 @@ manually once to measure its relationship independently. For menu/shortcut
 failures, capture the editor, send one action, drain the queue and inspect the
 trace and a new screenshot. Do not infer that finding a dialog fixes menu input.
 
-Synthesizer V Studio 2 Plugin import/menu compatibility is under investigation.
-This diagnostic change preserves the current same-thread/owner policy; it does
-not claim that commercial dialogs or menu input have been fixed. Cross-process
-windows remain outside this diagnostic scope.
+Synthesizer V Studio 2 Plugin measurements found two distinct cases: clicking
+File created an unowned same-thread JUCE window using the embedded view's class;
+its manually opened native import dialog was an unowned `#32770` on another
+thread of the same worker. These measurements establish exclusion causes, not
+successful import or shortcut handling. The new popup/sharing paths still need
+commercial workstation acceptance. Cross-process windows remain excluded.
 
 Audio processing runs with transport stopped while the editor is open, passing
 GUI parameter changes to the processor and discarding audio. This is not live
@@ -114,6 +156,7 @@ Each action is a closed object with `op`:
 | `key_down`, `key_up` | `key`; modifiers balanced within one batch |
 | `text` | `text`: <=4096 UTF-8 bytes, Unicode WM_CHAR, no clipboard |
 | `release_all` | None |
+| `request_window_share` | `snapshot_id`, `candidate_id`; one action, requires local user confirmation |
 
 Keys: A..Z, 0..9, F1..F24, Enter, Tab, Escape, Space, Backspace, Delete, Insert,
 Left/Right/Up/Down, Home/End, PageUp/PageDown, Control/Shift/Alt, Num0..Num9,
@@ -131,8 +174,9 @@ Screenshot scale/DPI/origin are mapped back to client pixels; every drag point
 is checked. Title bars and positions outside the client area are rejected. Live
 window identity, ownership, visibility and geometry are rechecked on dispatch.
 Moves, resize, DPI/enabled changes and replaced windows require a new capture.
-Same-process unrelated top-level windows are excluded. Owned modal windows are
-supported; unowned/cross-process browsers are unsupported. Minimized/hidden or
+Same-process unrelated top-level windows are excluded. Owned modal windows,
+proven plugin-class popups and explicitly locally shared worker windows are
+supported; cross-process browsers are unsupported. Minimized/hidden or
 protected content has no broader desktop fallback. GUI effects may be partial
 when a window changes mid-batch: inspect and recapture before continuing.
 

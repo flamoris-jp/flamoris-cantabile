@@ -122,6 +122,7 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
         var gui = value.GetProperty("gui");
         return JsonSerializer.SerializeToElement(new {
             version = value.GetProperty("version").GetInt32(), scope = "worker_process_metadata_only",
+            snapshot_id = value.TryGetProperty("snapshot_id",out var snapshot) ? snapshot.GetString() : null,
             worker_process_id = value.GetProperty("worker_process_id").GetUInt32(),
             editor_thread_id = value.GetProperty("editor_thread_id").GetUInt32(),
             truncated = value.GetProperty("truncated").GetBoolean(),
@@ -133,6 +134,8 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
                 owner = Text(w,"owner",32), parent = Text(w,"parent",32), root = Text(w,"root",32),
                 root_owner = Text(w,"root_owner",32), menu_owner = Text(w,"menu_owner",32),
                 owner_chain_reaches_editor = w.GetProperty("owner_chain_reaches_editor").GetBoolean(),
+                plugin_class_match = w.TryGetProperty("plugin_class_match",out var matching) && matching.GetBoolean(),
+                locally_shared = w.TryGetProperty("locally_shared",out var shared) && shared.GetBoolean(),
                 ownership_allowed = w.GetProperty("ownership_allowed").GetBoolean(),
                 legacy_enumerated = w.GetProperty("legacy_enumerated").GetBoolean(), target_listed = w.GetProperty("target_listed").GetBoolean(),
                 exclusion_reasons = w.GetProperty("exclusion_reasons").EnumerateArray().Select(r => r.GetString()).Where(r =>
@@ -149,12 +152,13 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
     internal JsonElement Windows(CancellationToken token)
     {
         if (capturing) throw new McpFault("editor_busy");
-        var value = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
+        var value = Command(new() { ["op"] = "describe", ["diagnostics"] = true }, token).GetAwaiter().GetResult();
         var windows = value.GetProperty("windows").EnumerateArray().Select(w => new {
             window_id = w.GetProperty("window_id").GetString(), kind = w.GetProperty("kind").GetString(),
             width = w.GetProperty("width").GetInt32(), height = w.GetProperty("height").GetInt32(), enabled = w.GetProperty("enabled").GetBoolean() }).ToArray();
         return JsonSerializer.SerializeToElement(new { session_id = session, track_id = track, windows,
             pending_inputs = value.GetProperty("pending_inputs").GetInt32(), last_input_error = value.GetProperty("last_input_error").GetString(),
+            window_share_status = value.TryGetProperty("window_share_status",out var shareStatus) ? shareStatus.GetString() : "none",
             diagnostics = value.TryGetProperty("diagnostics", out var diagnostic) ? ProjectDiagnostics(diagnostic) : (JsonElement?)null });
     }
     internal McpResult Screenshot(string windowId, CancellationToken token)

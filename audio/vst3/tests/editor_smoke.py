@@ -41,6 +41,8 @@ def main(worker, plugin):
                 sequence += 1
                 (root / "response.json").unlink(missing_ok=True)
                 request = dict(op=op, sequence=sequence, **fields)
+                if op == "describe":
+                    request["diagnostics"] = True
                 staged = root / "request.tmp"
                 staged.write_text(json.dumps(request), encoding="utf-8")
                 staged.replace(root / "request.json")
@@ -95,6 +97,56 @@ def main(worker, plugin):
                 text = ctypes.create_unicode_buffer(256)
                 ctypes.windll.user32.SendMessageW(ctypes.c_void_p(edit),0x000D,256,ctypes.cast(text,ctypes.c_void_p))
                 assert text.value == "Akino 愛乃🦑", repr(text.value)
+                # Same plugin binary + exact class used by the embedded view, without an owner.
+                # A different class from that same binary must remain excluded.
+                input_to(window(), [dict(op="click", x=300, y=170, button="left"), dict(op="key_press", key="F10")])
+                private = wait(lambda: next((x for x in status()["windows"] if x["kind"] == "popup"), None))
+                diag = command("describe")["diagnostics"]["candidates"]
+                assert any(c["plugin_class_match"] and c["target_listed"] and c["owner"] == "none" for c in diag), diag
+                assert any(c["class_name"] == "CantabileUnrelatedPrivateFixture" and not c["target_listed"] for c in diag), diag
+                input_to(private, [dict(op="click", x=20, y=20, button="left"), dict(op="text", text="private popup")])
+                popup_edit=ctypes.windll.user32.FindWindowExW(ctypes.c_void_p(private["handle"]),None,"EDIT",None)
+                ctypes.windll.user32.SendMessageW(popup_edit,0x000D,256,ctypes.cast(text,ctypes.c_void_p))
+                assert text.value == "private popup", repr(text.value)
+                input_to(private, [dict(op="click",x=220,y=80,button="left"),dict(op="key_press",key="Escape")])
+                wait(lambda: len(status()["windows"]) == 1)
+
+                # Operator-only consent for an unowned secondary-thread native dialog.
+                # These direct Win32 calls simulate the HUMAN in this synthetic CI fixture;
+                # production MCP cannot address or press the consent controls.
+                user=ctypes.windll.user32
+                user.FindWindowW.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p];user.FindWindowW.restype=ctypes.c_void_p
+                def share_request():
+                    d=command("describe")["diagnostics"]
+                    candidate=next(c for c in d["candidates"] if c["class_name"]=="#32770" and c["visible"] and c["top_level"] and not c["same_editor_thread"])
+                    action=dict(op="request_window_share",snapshot_id=d["snapshot_id"],candidate_id=candidate["diagnostic_id"])
+                    input_to(window(),[action])
+                    wait(lambda: status()["window_share_status"]=="pending")
+                    consent=user.FindWindowW("CantabileVstWindowShareConsent",None)
+                    assert consent
+                    forbidden=command("input",window_id=candidate["diagnostic_id"],geometry="",actions=[dict(op="key_press",key="Enter")])
+                    assert not forbidden["ok"] and forbidden["error"]["code"]=="EDITOR_TARGET_LOST",forbidden
+                    assert len(status()["windows"])==1
+                    parent=window()
+                    forbidden=command("input",window_id=parent["window_id"],geometry=parent["geometry"],actions=[dict(op="key_press",key="Enter")])
+                    assert not forbidden["ok"],forbidden
+                    return consent
+                consent=share_request()
+                user.SendMessageW(consent,0x0111,102,None)  # Local human chooses Cancel.
+                wait(lambda: status()["window_share_status"]=="cancelled")
+                assert len(status()["windows"])==1
+                consent=share_request()
+                user.SendMessageW(consent,0x0111,101,None)  # Local human chooses Share this window.
+                wait(lambda: status()["window_share_status"]=="accepted")
+                dialog=window("popup")
+                input_to(dialog,[dict(op="click",x=20,y=20,button="left"),dict(op="text",text="native thread")])
+                native_edit=user.FindWindowExW(ctypes.c_void_p(dialog["handle"]),None,"EDIT",None)
+                user.SendMessageW(native_edit,0x000D,256,ctypes.cast(text,ctypes.c_void_p))
+                assert text.value=="native thread",repr(text.value)
+                input_to(dialog,[dict(op="key_press",key="Tab"),dict(op="key_press",key="Escape")])
+                wait(lambda: len(status()["windows"])==1)
+                lost=command("input",window_id=dialog["window_id"],geometry=dialog["geometry"],actions=[dict(op="key_press",key="Enter")])
+                assert not lost["ok"],lost
                 trace = command("describe")["diagnostics"]["input_trace"]
                 assert trace and all("key" not in t and "text" not in t and "handle" not in t for t in trace), trace
                 # Native button -> controller performEdit -> audio processor -> persisted standard state.
