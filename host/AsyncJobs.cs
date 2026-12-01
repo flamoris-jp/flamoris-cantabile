@@ -10,7 +10,7 @@ public sealed class AsyncJobs : IAsyncDisposable
     private readonly object gate = new();
     private readonly Dictionary<string, Job> jobs = new(StringComparer.Ordinal);
     private bool disposed;
-    public JsonElement Begin(string kind, long revision, Func<Action<int, int>, CancellationToken, Task<JsonElement>> work)
+    public JsonElement Begin(string kind, long revision, Func<Action<int, int>, CancellationToken, Task<JsonElement>> work, Action? settled = null)
     {
         lock (gate)
         {
@@ -32,6 +32,7 @@ public sealed class AsyncJobs : IAsyncDisposable
                 }
                 catch (OperationCanceledException) { lock (gate) { job.State = "cancelled"; job.Error = Unknown("cancelled"); } }
                 catch (Exception e) { lock (gate) { job.State = "failed"; job.Error = e is WorkerFailure f ? f.Summary : Unknown(e is McpFault m ? m.Code : "job_failed"); } }
+                finally { settled?.Invoke(); }
             });
             return View(job);
         }
