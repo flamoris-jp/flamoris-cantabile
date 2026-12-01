@@ -135,7 +135,7 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
                 root_owner = Text(w,"root_owner",32), menu_owner = Text(w,"menu_owner",32),
                 owner_chain_reaches_editor = w.GetProperty("owner_chain_reaches_editor").GetBoolean(),
                 plugin_class_match = w.TryGetProperty("plugin_class_match",out var matching) && matching.GetBoolean(),
-                locally_shared = w.TryGetProperty("locally_shared",out var shared) && shared.GetBoolean(),
+                automatic_file_dialog = w.TryGetProperty("automatic_file_dialog",out var automatic) && automatic.GetBoolean(),
                 ownership_allowed = w.GetProperty("ownership_allowed").GetBoolean(),
                 legacy_enumerated = w.GetProperty("legacy_enumerated").GetBoolean(), target_listed = w.GetProperty("target_listed").GetBoolean(),
                 exclusion_reasons = w.GetProperty("exclusion_reasons").EnumerateArray().Select(r => r.GetString()).Where(r =>
@@ -160,21 +160,19 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
             width = w.GetProperty("width").GetInt32(), height = w.GetProperty("height").GetInt32(), enabled = w.GetProperty("enabled").GetBoolean() }).ToArray();
         return JsonSerializer.SerializeToElement(new { session_id = session, track_id = track, windows,
             pending_inputs = value.GetProperty("pending_inputs").GetInt32(), last_input_error = value.GetProperty("last_input_error").GetString(),
-            window_share_status = value.TryGetProperty("window_share_status",out var shareStatus) ? shareStatus.GetString() : "none",
+            window_access = value.TryGetProperty("window_access",out var access) ? access.GetString() : "scoped",
             diagnostics = value.TryGetProperty("diagnostics", out var diagnostic) ? ProjectDiagnostics(diagnostic) : (JsonElement?)null });
     }
     internal McpResult Screenshot(string windowId, CancellationToken token)
     {
         if (capturing) throw new McpFault("editor_busy");
         var status = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
-        DemandNoLocalConsent(status);
         if (status.GetProperty("pending_inputs").GetInt32() != 0) throw new McpFault("editor_busy");
         var target = status.GetProperty("windows").EnumerateArray().FirstOrDefault(w => w.GetProperty("window_id").GetString() == windowId);
         if (target.ValueKind == JsonValueKind.Undefined) throw new McpFault("editor_target_lost");
         var result = WorkerProcess.Run(helper, [target.GetProperty("handle").GetUInt64().ToString(CultureInfo.InvariantCulture)], directory!,
             TimeSpan.FromSeconds(10), token, stdoutMaximum: 2 * 1024 * 1024).GetAwaiter().GetResult();
         var current = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
-        DemandNoLocalConsent(current);
         if (!current.GetProperty("windows").EnumerateArray().Any(w => w.GetProperty("window_id").GetString() == windowId &&
             w.GetProperty("geometry").GetString() == target.GetProperty("geometry").GetString())) throw new McpFault("editor_stale_frame");
         var meta = result.GetProperty("metadata"); var geometry = meta.GetProperty("geometry"); var roi = meta.GetProperty("roi");
@@ -189,11 +187,6 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
         return new(JsonSerializer.SerializeToElement(new { session_id = session, window_id = windowId, frame_id = frameId,
             width = meta.GetProperty("outputWidth").GetInt32(), height = meta.GetProperty("outputHeight").GetInt32(), coordinates = "image_pixels" }))
             { Image = new McpImage(meta.GetProperty("mimeType").GetString()!, bytes) };
-    }
-    internal static void DemandNoLocalConsent(JsonElement status)
-    {
-        if(status.TryGetProperty("window_share_status",out var value)&&value.GetString()=="pending")
-            throw new McpFault("editor_local_confirmation_pending");
     }
     internal JsonElement Input(string frameId, JsonElement actions, CancellationToken token)
     {

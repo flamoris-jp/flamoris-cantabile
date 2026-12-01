@@ -85,12 +85,7 @@ class VisibleVstEditor {
     struct Window { HWND hwnd{}; std::string id; ULONG_PTR identity{}; };
     std::map<HWND,Window> windows;
     std::unique_ptr<EditorWindowScope> window_scope;
-    std::map<std::string,HWND> diagnostic_targets;
-    std::uint64_t diagnostic_sequence=0,share_sequence=0;
-    Clock::time_point diagnostic_time{},consent_time{};
-    HWND consent_window{},share_candidate{};DWORD share_thread=0;ULONG_PTR share_nonce=0;
-    EditorWindowScope::Signature share_signature;
-    std::string share_status="none";
+    std::uint64_t diagnostic_sequence=0;
     struct Input { HWND hwnd{};UINT message{};WPARAM wparam{};LPARAM lparam{};int key=0;bool down=false;bool focused=false; };
     std::deque<Input> queue;
     std::map<int,HWND> held;
@@ -113,52 +108,6 @@ class VisibleVstEditor {
         return DefWindowProcW(hwnd,msg,wp,lp);
     }
     bool owns(HWND h)const{return window_scope&&window_scope->allowed(h);}
-    static LRESULT CALLBACK consent_proc(HWND h,UINT message,WPARAM wp,LPARAM lp){
-        if(message==WM_NCCREATE)SetWindowLongPtrW(h,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
-        auto self=reinterpret_cast<VisibleVstEditor*>(GetWindowLongPtrW(h,GWLP_USERDATA));
-        if(self){
-            if(message==WM_COMMAND&&(LOWORD(wp)==101||LOWORD(wp)==102)){self->finish_consent(LOWORD(wp)==101);return 0;}
-            if(message==WM_CLOSE){self->finish_consent(false);return 0;}
-        }
-        return DefWindowProcW(h,message,wp,lp);
-    }
-    void finish_consent(bool accepted){
-        if(!consent_window)return;
-        bool granted=accepted&&window_scope->grant(share_candidate,share_thread,share_nonce,share_signature);
-        share_status=granted?"accepted":accepted?"target_lost":"cancelled";
-        if(!granted&&reinterpret_cast<ULONG_PTR>(GetPropW(share_candidate,EditorWindowScope::shared_property))==share_nonce)
-            RemovePropW(share_candidate,EditorWindowScope::shared_property);
-        HWND h=consent_window;consent_window=nullptr;window_scope->set_consent(nullptr);
-        DestroyWindow(h);EnableWindow(frame->window,TRUE);
-    }
-    void request_share(const json& action){
-        if(consent_window)fail("EDITOR_BUSY","Finish the local window sharing request");
-        auto snapshot=action.at("snapshot_id").get<std::string>();auto id=action.at("candidate_id").get<std::string>();
-        auto found=diagnostic_targets.find(id);
-        if(snapshot!=std::to_string(diagnostic_sequence)||Clock::now()-diagnostic_time>std::chrono::seconds(30)||found==diagnostic_targets.end())
-            fail("EDITOR_STALE_FRAME","List window diagnostics again before requesting local sharing");
-        HWND candidate=found->second;DWORD pid=0;auto tid=GetWindowThreadProcessId(candidate,&pid);
-        if(!IsWindow(candidate)||!IsWindowVisible(candidate)||pid!=GetCurrentProcessId()||GetAncestor(candidate,GA_ROOT)!=candidate||owns(candidate))
-            fail("EDITOR_TARGET_LOST","Local sharing candidate unavailable");
-        auto nonce=static_cast<ULONG_PTR>(++share_sequence);
-        if(!SetPropW(candidate,EditorWindowScope::shared_property,reinterpret_cast<HANDLE>(nonce)))fail("EDITOR_TARGET_LOST","Cannot identify sharing candidate");
-        share_candidate=candidate;share_thread=tid;share_nonce=nonce;share_signature=EditorWindowScope::signature(candidate);
-        WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpfnWndProc=consent_proc;cls.lpszClassName=L"CantabileVstWindowShareConsent";
-        if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)fail("EDITOR_UNAVAILABLE","Local sharing UI unavailable");
-        RECT position{};GetWindowRect(frame->window,&position);
-        consent_window=CreateWindowExW(WS_EX_DLGMODALFRAME,cls.lpszClassName,L"Share this VST window with AI",WS_CAPTION|WS_SYSMENU,
-            position.left+100,position.top+100,540,240,frame->window,nullptr,cls.hInstance,this);
-        if(!consent_window)fail("EDITOR_UNAVAILABLE","Local sharing UI unavailable");
-        window_scope->set_consent(consent_window);
-        // Candidate title is local-only. It never enters diagnostics, MCP, logs or a project.
-        wchar_t title[160]{};DWORD_PTR ignored=0;SendMessageTimeoutW(candidate,WM_GETTEXT,160,reinterpret_cast<LPARAM>(title),SMTO_ABORTIFHUNG,200,&ignored);
-        std::wstring label=L"Confirm this window belongs to the current VST plugin.\r\nShare only this window until it closes.\r\n\r\n";label+=title;
-        CreateWindowExW(0,L"STATIC",label.c_str(),WS_CHILD|WS_VISIBLE,18,18,490,120,consent_window,nullptr,cls.hInstance,nullptr);
-        CreateWindowExW(0,L"BUTTON",L"Share this window",WS_CHILD|WS_VISIBLE|WS_TABSTOP,185,155,150,32,consent_window,reinterpret_cast<HMENU>(101),cls.hInstance,nullptr);
-        CreateWindowExW(0,L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP,350,155,130,32,consent_window,reinterpret_cast<HMENU>(102),cls.hInstance,nullptr);
-        share_status="pending";consent_time=Clock::now();diagnostic_targets.clear();
-        release();EnableWindow(frame->window,FALSE);ShowWindow(consent_window,SW_SHOWNORMAL);
-    }
     bool desktop_available()const{
         HDESK input=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS);
         if(!input)return false;
@@ -208,8 +157,7 @@ class VisibleVstEditor {
         // IDs live only in this response and cannot be used as screenshot/input targets.
         std::map<HWND,std::string> refs;
         for(auto h:snapshot.handles)refs[h]="d"+std::to_string(refs.size()+1);
-        diagnostic_targets.clear();for(const auto& [h,id]:refs)diagnostic_targets[id]=h;
-        ++diagnostic_sequence;diagnostic_time=Clock::now();
+        ++diagnostic_sequence;
         auto ref=[&](HWND h)->std::string{if(!h)return "none";auto it=refs.find(h);return it==refs.end()?"outside_snapshot":it->second;};
         json candidates=json::array();
         for(auto h:snapshot.handles){
@@ -238,12 +186,12 @@ class VisibleVstEditor {
                 {"enabled",IsWindowEnabled(h)!=FALSE},{"owner",ref(GetWindow(h,GW_OWNER))},{"parent",ref(GetAncestor(h,GA_PARENT))},
                 {"root",ref(GetAncestor(h,GA_ROOT))},{"root_owner",ref(root_owner)},{"menu_owner",ref(gui.hwndMenuOwner)},
                 {"owner_chain_reaches_editor",owner_chain},
-                {"plugin_class_match",window_scope->plugin_popup(GetAncestor(h,GA_ROOT))},{"locally_shared",window_scope->shared_root(GetAncestor(h,GA_ROOT))},
+                {"plugin_class_match",window_scope->plugin_popup(GetAncestor(h,GA_ROOT))},{"automatic_file_dialog",window_scope->automatic_family(GetAncestor(h,GA_ROOT))},
                 {"ownership_allowed",allowed},{"legacy_enumerated",same_thread&&top},
                 {"target_listed",allowed&&visible&&top&&windows.contains(h)},{"exclusion_reasons",reasons}});
         }
         GUITHREADINFO gui{sizeof(gui)};bool available=GetGUIThreadInfo(GetCurrentThreadId(),&gui)!=FALSE;
-        return {{"version",2},{"snapshot_id",std::to_string(diagnostic_sequence)},{"scope","worker_process_metadata_only"},{"worker_process_id",GetCurrentProcessId()},
+        return {{"version",3},{"snapshot_id",std::to_string(diagnostic_sequence)},{"scope","worker_process_metadata_only"},{"worker_process_id",GetCurrentProcessId()},
             {"editor_thread_id",GetCurrentThreadId()},{"truncated",snapshot.truncated},{"candidates",candidates},
             {"gui",{{"available",available},{"flags",gui.flags},{"active",ref(gui.hwndActive)},{"focus",ref(gui.hwndFocus)},
                 {"capture",ref(gui.hwndCapture)},{"menu_owner",ref(gui.hwndMenuOwner)}}},{"input_trace",input_trace}};
@@ -252,12 +200,11 @@ class VisibleVstEditor {
         window_scope->refresh();
         std::erase_if(windows,[&](const auto& pair){return !owns(pair.first)||!IsWindowVisible(pair.first)||
             reinterpret_cast<ULONG_PTR>(GetPropW(pair.first,identity_property))!=pair.second.identity;});
-        EnumThreadWindows(GetCurrentThreadId(),enumerate,reinterpret_cast<LPARAM>(this));
-        for(auto h:window_scope->roots())enumerate(h,reinterpret_cast<LPARAM>(this));
+        EnumWindows(enumerate,reinterpret_cast<LPARAM>(this));
         json list=json::array();
         for(const auto& [h,w]:windows){auto v=geometry(h);v["window_id"]=w.id;v["kind"]=h==frame->window?"editor":"popup";
             v["handle"]=static_cast<std::uint64_t>(reinterpret_cast<ULONG_PTR>(h)); list.push_back(v);}
-        json result={{"ok",true},{"windows",list},{"busy",busy},{"pending_inputs",queue.size()},{"last_input_error",input_error},{"window_share_status",share_status}};
+        json result={{"ok",true},{"windows",list},{"busy",busy},{"pending_inputs",queue.size()},{"last_input_error",input_error},{"window_access","scoped_automatic"}};
         if(diagnostic)result["diagnostics"]=diagnostics();return result;
     }
     void write(const fs::path& path,const json& data){
@@ -307,14 +254,14 @@ class VisibleVstEditor {
         HWND top=target(request);
         input_window=top;input_geometry=request["geometry"].get<std::string>();
         input_identity=windows.at(top).identity;
+        bool dialog_action=false;
+        for(const auto& action:request["actions"]){const auto op=action["op"].get<std::string>();
+            dialog_action|=op=="click"||op=="double_click"||op=="mouse_down"||op=="drag"||op=="key_press"||op=="key_down";
+        }
         const auto previous=queue.size();
         try{
             for(const auto& a:request["actions"]){
                 auto op=a["op"].get<std::string>();
-                if(op=="request_window_share"){
-                    if(top!=frame->window)fail("INVALID_ARGUMENT","Request local sharing from the main editor frame");
-                    request_share(a);continue;
-                }
                 if(op=="release_all"){release();continue;}
                 if(op=="text"||op.starts_with("key_")){
                     HWND h=top; // Resolve focus when dispatched, after preceding clicks/Tab keys.
@@ -354,10 +301,12 @@ class VisibleVstEditor {
                 }
             }
             if(queue.size()>4096)fail("EDITOR_INPUT_LIMIT","Too many input events");
+            if(dialog_action&&!queue.empty())window_scope->begin_input(top);
             input_error.clear();input_trace=json::array();last_input=Clock::now();
         }catch(...){while(queue.size()>previous)queue.pop_back();release();throw;}
     }
     void release(){
+        if(window_scope)window_scope->cancel_pending_input();
         queue.clear();
         for(auto [k,h]:held)if(owns(h))PostMessageW(h,WM_KEYUP,k,(static_cast<LPARAM>(3)<<30)|1);
         held.clear();std::fill(std::begin(keyboard),std::end(keyboard),BYTE{});SetKeyboardState(keyboard);
@@ -474,7 +423,6 @@ class VisibleVstEditor {
     void pump(){
         try{
             if(!desktop_available()){closed=true;release();return;}
-            if(consent_window&&Clock::now()-consent_time>std::chrono::seconds(60)){finish_consent(false);share_status="expired";}
             if(Clock::now()-started>std::chrono::minutes(30)){closed=true;release();return;}
             if(Clock::now()-last_input>std::chrono::seconds(5)&&(!held.empty()||!mouse_held.empty()||!queue.empty()))release();
             write(root/"status.json",describe());
@@ -490,7 +438,6 @@ class VisibleVstEditor {
 public:
     VisibleVstEditor(const Options& o,PlugProvider& p):options(o),provider(p),idle(p,*handler),root(fs::absolute(o.workspace)){}
     ~VisibleVstEditor(){
-        if(consent_window)finish_consent(false);
         release();idle.stop();if(view){if(attached)view->removed();view->setFrame(nullptr);}
         if(provider.getControllerPtr())provider.getControllerPtr()->setComponentHandler(nullptr);
         if(frame&&frame->window){KillTimer(frame->window,1);DestroyWindow(frame->window);}

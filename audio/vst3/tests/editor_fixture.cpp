@@ -11,8 +11,10 @@
 #include <string>
 #include <thread>
 #include <atomic>
+#include <vector>
 #define NOMINMAX
 #include <windows.h>
+#include <shobjidl.h>
 using namespace Steinberg;using namespace Steinberg::Vst;
 namespace{
 const FUID processor_id(0xD34D2222,0xFBE04019,0xB0503951,0xFEDC4321);
@@ -49,6 +51,21 @@ class View final:public CPluginView{
     static INT_PTR CALLBACK dialog_proc(HWND h,UINT message,WPARAM wp,LPARAM){
         if(message==WM_CLOSE||(message==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){DestroyWindow(h);return TRUE;}return FALSE;
     }
+    static HWND generic_dialog(){
+        struct DialogTemplate { DLGTEMPLATE dialog;WORD menu=0,window_class=0,title=0; } t{};
+        t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU;t.dialog.dwExtendedStyle=WS_EX_NOACTIVATE;t.dialog.cx=220;t.dialog.cy=100;
+        HWND h=CreateDialogIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,nullptr,dialog_proc,0);
+        CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,h,reinterpret_cast<HMENU>(11),GetModuleHandleW(nullptr),nullptr);
+        CreateWindowExW(0,L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,55,100,30,h,reinterpret_cast<HMENU>(IDCANCEL),GetModuleHandleW(nullptr),nullptr);
+        ShowWindow(h,SW_SHOWNOACTIVATE);return h;
+    }
+    static void file_dialog(){
+        IFileOpenDialog* dialog=nullptr;
+        if(SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)))){
+            dialog->SetTitle(L"Scoped fixture file dialog");dialog->SetOptions(FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR);
+            dialog->Show(nullptr);dialog->Release();
+        }
+    }
 public:
     explicit View(Controller& c):controller(c){rect={0,0,400,220};}
     tresult PLUGIN_API isPlatformTypeSupported(FIDString t)override{return std::string(t)==kPlatformTypeHWND?kResultTrue:kResultFalse;}
@@ -80,19 +97,21 @@ tresult View::attached(void* parent,FIDString type){
     unrelated_private=CreateWindowExW(WS_EX_NOACTIVATE,wc.lpszClassName,L"Unrelated private class",WS_POPUP|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
     // Cross-thread owned and unowned windows are diagnostic candidates, never input targets.
     secondary=std::thread([this,parent]{
+        auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
         MSG msg{};PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
         secondary_id=GetCurrentThreadId();
         HWND owned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned secondary fixture",WS_POPUP|WS_CAPTION|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
         HWND overlapped=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned overlapped fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
         HWND unowned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        struct DialogTemplate { DLGTEMPLATE dialog;WORD menu=0,window_class=0,title=0; } t{};
-        t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU;t.dialog.dwExtendedStyle=WS_EX_NOACTIVATE;t.dialog.cx=220;t.dialog.cy=100;
-        HWND native_dialog=CreateDialogIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,nullptr,dialog_proc,0);
-        CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,native_dialog,reinterpret_cast<HMENU>(11),GetModuleHandleW(nullptr),nullptr);
-        CreateWindowExW(0,L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,55,100,30,native_dialog,reinterpret_cast<HMENU>(IDCANCEL),GetModuleHandleW(nullptr),nullptr);
-        ShowWindow(native_dialog,SW_SHOWNOACTIVATE);
-        while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
-        if(IsWindow(native_dialog))DestroyWindow(native_dialog);if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
+        std::vector<HWND> generics{generic_dialog()};
+        while(GetMessageW(&msg,nullptr,0,0)>0){
+            if(msg.message==WM_APP+11){file_dialog();continue;}
+            if(msg.message==WM_APP+12){generics.push_back(generic_dialog());continue;}
+            TranslateMessage(&msg);DispatchMessageW(&msg);
+        }
+        for(auto h:generics)if(IsWindow(h))DestroyWindow(h);
+        if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
+        if(SUCCEEDED(com))CoUninitialize();
     });
     return child?kResultOk:kResultFalse;
 }
@@ -100,6 +119,8 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto self=reinterpret_cast<View*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(self){
+        if(msg==WM_KEYDOWN&&wp==VK_F11){PostThreadMessageW(self->secondary_id.load(),WM_APP+11,0,0);return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F12){PostThreadMessageW(self->secondary_id.load(),WM_APP+12,0,0);return 0;}
         if(hwnd==self->menu){
             if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
             if(msg==WM_SETFOCUS){DestroyWindow(hwnd);self->menu=nullptr;return 0;}

@@ -80,6 +80,15 @@ def main(worker, plugin):
                 denied = command("input", window_id=owned["diagnostic_id"], geometry="", actions=[dict(op="key_press", key="Escape")])
                 assert not denied["ok"] and denied["error"]["code"] == "EDITOR_TARGET_LOST", denied
                 w = window()
+                user=ctypes.windll.user32
+                user.FindWindowW.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p];user.FindWindowW.restype=ctypes.c_void_p
+                user.FindWindowExW.restype=ctypes.c_void_p
+                user.FindWindowExW.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_wchar_p]
+                user.SendMessageW.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_size_t,ctypes.c_void_p]
+                fixture_child=user.FindWindowExW(ctypes.c_void_p(w["handle"]),None,"CantabileEditorFixture",None)
+                user.SendMessageW(fixture_child,0x0100,0x7A,ctypes.c_void_p(1))
+                preexisting=wait(lambda: user.FindWindowW("#32770","Scoped fixture file dialog"))
+                assert len(status()["windows"])==1,command("describe")
                 bad = command("input", window_id=w["window_id"], geometry="stale", actions=[dict(op="key_press", key="F5")])
                 assert not bad["ok"] and bad["error"]["code"] == "EDITOR_STALE_FRAME", bad
                 bad = command("input", window_id=w["window_id"], geometry=w["geometry"], actions=[dict(op="click", x=-1, y=0, button="left")])
@@ -97,6 +106,10 @@ def main(worker, plugin):
                 text = ctypes.create_unicode_buffer(256)
                 ctypes.windll.user32.SendMessageW(ctypes.c_void_p(edit),0x000D,256,ctypes.cast(text,ctypes.c_void_p))
                 assert text.value == "Akino 愛乃🦑", repr(text.value)
+                assert len(status()["windows"])==1,"Pre-existing file dialog was retroactively admitted"
+                # CI-only external cleanup of the deliberately unrelated pre-existing dialog.
+                user.SendMessageW(preexisting,0x0010,0,None)
+                wait(lambda: not user.FindWindowW("#32770","Scoped fixture file dialog"))
                 # Menu rejects focus and destroys itself if focus is forced. A real click
                 # must reach both down/up handlers while honoring MA_NOACTIVATE.
                 input_to(window(), [dict(op="click",x=300,y=170,button="left"),dict(op="key_press",key="F7")])
@@ -120,38 +133,38 @@ def main(worker, plugin):
                 input_to(private, [dict(op="click",x=220,y=80,button="left"),dict(op="key_press",key="Escape")])
                 wait(lambda: len(status()["windows"]) == 1)
 
-                # Operator-only consent for an unowned secondary-thread native dialog.
-                # These direct Win32 calls simulate the HUMAN in this synthetic CI fixture;
-                # production MCP cannot address or press the consent controls.
-                user=ctypes.windll.user32
-                user.FindWindowW.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p];user.FindWindowW.restype=ctypes.c_void_p
-                def share_request():
-                    d=command("describe")["diagnostics"]
-                    candidate=next(c for c in d["candidates"] if c["class_name"]=="#32770" and c["visible"] and c["top_level"] and not c["same_editor_thread"])
-                    action=dict(op="request_window_share",snapshot_id=d["snapshot_id"],candidate_id=candidate["diagnostic_id"])
-                    input_to(window(),[action])
-                    wait(lambda: status()["window_share_status"]=="pending")
-                    consent=user.FindWindowW("CantabileVstWindowShareConsent",None)
-                    assert consent
-                    forbidden=command("input",window_id=candidate["diagnostic_id"],geometry="",actions=[dict(op="key_press",key="Enter")])
-                    assert not forbidden["ok"] and forbidden["error"]["code"]=="EDITOR_TARGET_LOST",forbidden
-                    assert len(status()["windows"])==1
-                    parent=window()
-                    forbidden=command("input",window_id=parent["window_id"],geometry=parent["geometry"],actions=[dict(op="key_press",key="Enter")])
-                    assert not forbidden["ok"],forbidden
-                    return consent
-                consent=share_request()
-                user.SendMessageW(consent,0x0111,102,None)  # Local human chooses Cancel.
-                wait(lambda: status()["window_share_status"]=="cancelled")
-                assert len(status()["windows"])==1
-                consent=share_request()
-                user.SendMessageW(consent,0x0111,101,None)  # Local human chooses Share this window.
-                wait(lambda: status()["window_share_status"]=="accepted")
-                dialog=window("popup")
-                input_to(dialog,[dict(op="click",x=20,y=20,button="left"),dict(op="text",text="native thread")])
-                native_edit=user.FindWindowExW(ctypes.c_void_p(dialog["handle"]),None,"EDIT",None)
-                user.SendMessageW(native_edit,0x000D,256,ctypes.cast(text,ctypes.c_void_p))
-                assert text.value=="native thread",repr(text.value)
+                # No confirmation UI: only a new native FILE dialog after VST input is admitted.
+                # A newly created generic #32770 must remain excluded.
+                def generic_count():
+                    return len([c for c in command("describe")["diagnostics"]["candidates"]
+                                if c["class_name"]=="#32770" and c["visible"] and c["top_level"]])
+                before_generic=generic_count()
+                input_to(window(),[dict(op="click",x=300,y=170,button="left"),dict(op="key_press",key="F12")])
+                wait(lambda: generic_count()>before_generic)
+                assert len(status()["windows"])==1,command("describe")
+                input_to(window(),[dict(op="key_press",key="F11")])
+                dialog=wait(lambda: next((w for w in status()["windows"] if w["kind"]=="popup"),None))
+                diagnostic=command("describe")["diagnostics"]
+                assert diagnostic["version"]==3
+                assert any(c["automatic_file_dialog"] and c["target_listed"] for c in diagnostic["candidates"]),diagnostic
+                assert not any(c["class_name"]=="CantabileVstWindowShareConsent" for c in diagnostic["candidates"]),diagnostic
+                # Native filename field: Alt+N navigation, Unicode typing, Tab and Escape.
+                input_to(dialog,[dict(op="key_press",key="N",modifiers=["Alt"]),dict(op="text",text="native-thread-test.mid")])
+                matches=[]
+                callback_type=ctypes.WINFUNCTYPE(ctypes.c_bool,ctypes.c_void_p,ctypes.c_ssize_t)
+                def read_edit(h,unused):
+                    cls=ctypes.create_unicode_buffer(128)
+                    user.GetClassNameW(ctypes.c_void_p(h),cls,128)
+                    if cls.value.lower()=="edit":
+                        value=ctypes.create_unicode_buffer(256)
+                        user.SendMessageW(h,0x000D,256,ctypes.cast(value,ctypes.c_void_p))
+                        if value.value=="native-thread-test.mid": matches.append(h)
+                    return True
+                callback=callback_type(read_edit)
+                user.EnumChildWindows.argtypes=[ctypes.c_void_p,callback_type,ctypes.c_ssize_t]
+                user.EnumChildWindows(ctypes.c_void_p(dialog["handle"]),callback,0)
+                assert matches,"Native file dialog did not receive filename text"
+                assert not command("describe")["last_input_error"],command("describe")
                 input_to(dialog,[dict(op="key_press",key="Tab"),dict(op="key_press",key="Escape")])
                 wait(lambda: len(status()["windows"])==1)
                 lost=command("input",window_id=dialog["window_id"],geometry=dialog["geometry"],actions=[dict(op="key_press",key="Enter")])

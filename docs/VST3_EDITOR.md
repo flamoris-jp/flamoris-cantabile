@@ -45,7 +45,7 @@ identity. Arbitrary GUI actions are not native Undo entries; state commit is.
 
 ### Window and input diagnostics
 
-`vst_editor_windows` also returns `diagnostics` (version 2). Tool count and input
+`vst_editor_windows` also returns `diagnostics` (version 3). Tool count and input
 schemas are unchanged. On each explicit listing, the worker observes at most 128
 of its own top-level/child windows across threads. Other processes are filtered
 before retaining metadata. This scan is not performed by the regular status
@@ -59,7 +59,7 @@ process/thread IDs identify only the isolated worker; native handles, titles,
 file paths and window contents are not returned. `truncated` flags an incomplete
 snapshot. The host explicitly projects allowed metadata fields.
 
-### Plugin popups and locally shared dialogs
+### Plugin popups and automatic native file dialogs
 
 An unowned popup on the editor thread is admitted only when its exact native
 class atom, registration module and class procedure match a class used by a
@@ -67,8 +67,7 @@ child of the attached VST view. Both the registration module and procedure must
 resolve to the configured VST3 binary (including its standard x64 bundle path).
 Same process, class-name prefix or shared DLL alone are insufficient. Standard
 system classes and other private classes from the same VST remain excluded.
-Private classes implemented in a separate GUI DLL fail closed and can use local
-sharing instead. No JUCE code is copied into Cantabile.
+Private classes implemented in a separate GUI DLL fail closed. Unsupported custom dialogs are not adopted automatically. No JUCE code is copied into Cantabile.
 
 Mouse-down delivery asks the approved target for its `WM_MOUSEACTIVATE` policy.
 `MA_NOACTIVATE` preserves the existing focus instead of forcing focus onto a
@@ -79,34 +78,38 @@ This addresses a separately measured case where the File popup became visible
 but disappeared before Import received its click. Commercial acceptance of this
 activation path remains separate from the synthetic no-focus menu regression.
 
-An unowned native file dialog may have neither an owner link nor the editor
-thread. To share exactly that window:
+Native file dialogs are recognized without confirmation UI. After a validated
+click, drag or key action on an already-authorized VST window, the worker records
+its pre-existing native dialog handles and opens a 15-second recognition interval.
+The first unique new visible/enabled `#32770` must contain the native shell view,
+an edit control and a button, all in the worker process. Generic dialogs and
+pre-existing dialogs (including hidden ones) are excluded. Multiple eligible
+candidates fail closed. Mouse movement, text alone and rejected input do not
+start a new interval. A release/failure cancels an unused interval.
 
-1. Capture `w1`, list windows, and select the visible diagnostic candidate.
-2. With that fresh main-editor frame, send one `request_window_share` action
-   containing `snapshot_id` and `candidate_id` from the listing. Diagnostic
-   snapshots expire after 30 seconds; screenshots do not replace the snapshot.
-3. The local user verifies the candidate's title in **Share this VST window with
-   AI** and clicks **Share this window** or **Cancel**. The title stays local.
-   The consent UI and all its controls are excluded from automation; main-editor
-   input is disabled while it is pending. The request expires after 60 seconds.
-4. Poll `window_share_status` (`pending`, `accepted`, `cancelled`, `expired` or
-   `target_lost`). After acceptance, list windows to obtain an operational `w...`
-   ID, then capture and operate that window normally.
+The interval admits at most one dialog, then closes. Admission binds the worker
+process, owning thread, native class and a window-lifetime property. Closing or
+replacing the window revokes it. At most 16 live file dialogs are retained.
+Same-process owned descendants of an admitted dialog inherit its relationship;
+other windows remain excluded. No title, filename or filesystem contents are
+read to classify a dialog. Recognition inspects at most 64 native dialogs and
+256 child controls, and the view-class refresh remains throttled.
 
-Consent binds the worker process, thread, native class and a window-lifetime
-property. Closing/replacing the window removes the capability; it is not saved
-in the project. At most 16 additional windows can be locally shared. The request
-must be the only action in its batch and never accepts a raw window handle.
-This is a local user attestation that a previously unlinked window belongs to
-the current VST. The model cannot provide that attestation through MCP.
-
-For an accepted secondary-thread window, input temporarily joins only that
+For a recognized secondary-thread window, input temporarily joins only that
 window's same-process input queue to resolve its focus and keyboard state, then
 detaches. Every message still passes window identity, geometry, visibility,
-enabled-state and ownership/capability checks. There is no foreground-window or
-desktop fallback. Native keyboard state is restored from the bounded virtual
-batch after joining, because Windows resets it on `AttachThreadInput`.
+enabled-state and provenance checks. There is no foreground-window or desktop
+fallback. Native keyboard state is restored from the bounded virtual batch after
+joining because Windows resets it on `AttachThreadInput`.
+
+`automatic_file_dialog` identifies an admitted dialog or its owner-linked family;
+`window_access` is `scoped_automatic`. There is no confirmation window, sharing
+request action, consent timeout, diagnostic-ID adoption or saved permission.
+Diagnostic IDs remain observation-only. The old `request_window_share` action is
+rejected. Standard native file dialogs outside these provenance/structure bounds
+remain unsupported instead of expanding to arbitrary worker or desktop windows.
+The timing/structure relationship is a compatibility boundary inside a one-VST
+worker, not an OS sandbox against malicious plugin code.
 
 | Field/reason | Meaning |
 | --- | --- |
@@ -138,7 +141,7 @@ Synthesizer V Studio 2 Plugin measurements found two distinct cases: clicking
 File created an unowned same-thread JUCE window using the embedded view's class;
 its manually opened native import dialog was an unowned `#32770` on another
 thread of the same worker. These measurements establish exclusion causes, not
-successful import or shortcut handling. The new popup/sharing paths still need
+successful import or shortcut handling. The new automatic file-dialog path still needs
 commercial workstation acceptance. Cross-process windows remain excluded.
 
 Audio processing runs with transport stopped while the editor is open, passing
@@ -165,7 +168,6 @@ Each action is a closed object with `op`:
 | `key_down`, `key_up` | `key`; modifiers balanced within one batch |
 | `text` | `text`: <=4096 UTF-8 bytes, Unicode WM_CHAR, no clipboard |
 | `release_all` | None |
-| `request_window_share` | `snapshot_id`, `candidate_id`; one action, requires local user confirmation |
 
 Keys: A..Z, 0..9, F1..F24, Enter, Tab, Escape, Space, Backspace, Delete, Insert,
 Left/Right/Up/Down, Home/End, PageUp/PageDown, Control/Shift/Alt, Num0..Num9,
@@ -184,7 +186,7 @@ is checked. Title bars and positions outside the client area are rejected. Live
 window identity, ownership, visibility and geometry are rechecked on dispatch.
 Moves, resize, DPI/enabled changes and replaced windows require a new capture.
 Same-process unrelated top-level windows are excluded. Owned modal windows,
-proven plugin-class popups and explicitly locally shared worker windows are
+proven plugin-class popups and automatically recognized native file dialogs are
 supported; cross-process browsers are unsupported. Minimized/hidden or
 protected content has no broader desktop fallback. GUI effects may be partial
 when a window changes mid-batch: inspect and recapture before continuing.
@@ -197,8 +199,8 @@ process/output/workspace quotas apply. UI input is suspended during MIDI capture
 Portable tests exercise actual closed input decoding and prohibited keys/points.
 The stdio regression verifies SDK image blocks and error exclusion. Windows CI
 uses an original synthetic VST3 to exercise native text, mouse generation, owned
-modal operation, cross-thread owned/unowned diagnostic candidates and denied
-diagnostic-ID input, unrelated-window exclusion, stale geometry, processor state and
+modal operation, cross-thread owned/unowned diagnostic candidates, denied diagnostic-ID input,
+automatic native file-dialog operation and pre-existing/generic-dialog exclusion, unrelated-window exclusion, stale geometry, processor state and
 same-instance MIDI output. Fixtures are not packaged as instruments. Commercial
 Melody Sauce, Virtual Pianist and Kontakt, vendor popup styles, mixed DPI and
 physical WGC screenshots still need workstation acceptance.

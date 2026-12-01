@@ -40,10 +40,7 @@ inline void validate(const json& actions) {
     for (const auto& a : actions) {
         require(a.is_object() && a.contains("op") && a["op"].is_string());
         const auto op = a["op"].get<std::string>();
-        if (op == "request_window_share") {
-            object(a,{"op","snapshot_id","candidate_id"});require(actions.size()==1);
-            for(auto field:{"snapshot_id","candidate_id"})require(a.contains(field)&&a[field].is_string()&&!a[field].get<std::string>().empty()&&a[field].get<std::string>().size()<=32);
-        } else if (op == "text") {
+        if (op == "text") {
             object(a,{"op","text"}); require(a.contains("text") && a["text"].is_string());
             auto s=a["text"].get<std::string>(); require(!s.empty() && s.size()<=4096 && s.find('\0')==std::string::npos);
             for (unsigned char c:s) require(c>=32 || c=='\n' || c=='\r' || c=='\t');
