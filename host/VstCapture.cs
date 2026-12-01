@@ -14,7 +14,6 @@ internal sealed class VstCapture(Workspace workspace)
     {
         if (!File.Exists(worker)) throw new McpFault("vst_backend_unavailable");
         string sandbox = workspace.CreateVstSandbox();
-        var pending = new List<(string Path, string Extension, string Mime)>();
         try
         {
             progress(0, 1);
@@ -35,6 +34,20 @@ internal sealed class VstCapture(Workspace workspace)
             }
             var response = await WorkerProcess.Run(worker!, arguments, sandbox,
                 TimeSpan.FromSeconds(maximumSeconds + 30) + TimeSpan.FromMilliseconds(warmup + part.PrerollMs), token);
+            var published = Publish(part, revision, start, maximumEvents, response, output, token);
+            progress(1, 1); return published;
+        }
+        finally
+        {
+            Directory.Delete(sandbox, recursive: true);
+        }
+    }
+    internal JsonElement Publish(BandRenderer.Part part, long revision, int start, int maximumEvents,
+        JsonElement response, string output, CancellationToken token)
+    {
+        var pending = new List<(string Path, string Extension, string Mime)>();
+        try
+        {
             var report = Validate(response, maximumEvents);
             byte[] midi = Workspace.ReadBounded(output, Workspace.MaximumMidiBytes);
             report["provenance"] = JsonSerializer.SerializeToNode(new { kind = "vst3_capture", version = 1,
@@ -51,16 +64,11 @@ internal sealed class VstCapture(Workspace workspace)
             Workspace.AtomicWrite(pending[1].Path, metadata, overwrite: false);
             token.ThrowIfCancellationRequested();
             var artifacts = workspace.PublishBatch(pending, revision, token);
-            progress(1, 1);
             return JsonSerializer.SerializeToElement(new { capture_status = report["capture_status"]!.GetValue<string>(),
                 event_count = report["event_count"]!.GetValue<int>(), source_track_id = part.TrackId,
                 midi = artifacts[0], report = artifacts[1], automatic_reinjection = false });
         }
-        finally
-        {
-            foreach (var item in pending) File.Delete(item.Path);
-            Directory.Delete(sandbox, recursive: true);
-        }
+        finally { foreach (var item in pending) File.Delete(item.Path); }
     }
     private static JsonObject Validate(JsonElement response, int maximumEvents)
     {
