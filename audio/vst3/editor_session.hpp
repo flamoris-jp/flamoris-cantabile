@@ -149,7 +149,11 @@ class VisibleVstEditor {
     void write(const fs::path& path,const json& data){
         const auto temp=path.string()+".tmp";
         {std::ofstream f(temp,std::ios::binary|std::ios::trunc);f<<data.dump();if(!f)fail("WRITE_FAILED","Editor response unavailable");}
-        if(!MoveFileExW(fs::path(temp).c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))fail("WRITE_FAILED","Editor response unavailable");
+        if(!MoveFileExW(fs::path(temp).c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
+            auto error=GetLastError();
+            if(path.filename()=="status.json"&&(error==ERROR_SHARING_VIOLATION||error==ERROR_ACCESS_DENIED))return;
+            fail("WRITE_FAILED","Editor response unavailable");
+        }
     }
     HWND target(const json& request){
         auto id=request.at("window_id").get<std::string>();
@@ -296,7 +300,7 @@ class VisibleVstEditor {
         else if(op=="input"){enqueue(request);response={{"ok",true},{"queued",queue.size()}};}
         else if(op=="close"){closed=true;release();response={{"ok",true},{"closed",true}};}
         else if(op=="snapshot"||op=="capture"){
-            if(busy||!queue.empty())fail("EDITOR_BUSY","Input or audio processing is pending");
+            if(busy||!queue.empty()||!IsWindowEnabled(frame->window))fail("EDITOR_BUSY","Finish pending input or the modal dialog first");
             idle.tick();busy=true;idle.stop();
             try{
                 auto state=snapshot_state(provider);if(state.size()>1024*1024)fail("EDITOR_STATE_LIMIT","State exceeds project limit");
@@ -328,7 +332,7 @@ class VisibleVstEditor {
                 try{command(request);}catch(const Error& e){write(root/"response.json",{{"ok",false},{"sequence",last_sequence},{"error",{{"code",e.code}}}});}
                 catch(...){write(root/"response.json",{{"ok",false},{"sequence",last_sequence},{"error",{{"code","INVALID_ARGUMENT"}}}});}
             }
-            if(!busy){for(int n=0;n<16&&!queue.empty();++n)dispatch();if(queue.empty())idle.tick();}
+            if(!busy){for(int n=0;n<16&&!queue.empty();++n)dispatch();if(queue.empty()&&IsWindowEnabled(frame->window))idle.tick();}
         }catch(...){input_error="EDITOR_FAILED";closed=true;release();}
     }
 public:

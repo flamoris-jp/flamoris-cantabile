@@ -72,7 +72,16 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
                 string path = Path.Combine(directory!, name);
                 if (File.Exists(path))
                 {
-                    try { using var json = JsonDocument.Parse(Workspace.ReadBounded(path, limit)); return json.RootElement.Clone(); }
+                    try
+                    {
+                        Workspace.DemandRegular(path);
+                        // IPC responses are atomically replaced; allow rename while this snapshot is read.
+                        using var stream = new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+                        if(stream.Length>limit)throw new McpFault("editor_response_limit");
+                        using var bytes=new MemoryStream();var buffer=new byte[8192];int count;
+                        while((count=stream.Read(buffer))!=0){if(bytes.Length+count>limit)throw new McpFault("editor_response_limit");bytes.Write(buffer,0,count);}
+                        using var json=JsonDocument.Parse(bytes.ToArray(),new(){MaxDepth=32});return json.RootElement.Clone();
+                    }
                     catch (IOException) { }
                 }
                 await Task.Delay(25, deadline.Token);
