@@ -316,8 +316,8 @@ class VisibleVstEditor {
     }
     void dispatch(){
         if(queue.empty())return;
-        if(!owns(input_window)){
-            // Escape/OK may have destroyed the dialog before its queued release arrives.
+        if(!owns(input_window)||!IsWindowVisible(input_window)){
+            // Escape/OK may hide or destroy the dialog before its queued release arrives.
             const auto& e=queue.front();
             if(e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP){
                 if(e.key){held.erase(e.key);keyboard[e.key]=0;SetKeyboardState(keyboard);}else mouse_held.erase(e.message-1);
@@ -339,10 +339,10 @@ class VisibleVstEditor {
             }
         }
         const bool release_event=e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP;
-        if(release_event&&!owns(e.hwnd)){
+        if(release_event&&(!owns(e.hwnd)||!IsWindowVisible(e.hwnd))){
             if(e.key){held.erase(e.key);keyboard[e.key]=0;SetKeyboardState(keyboard);}
             else mouse_held.erase(e.message-1);
-            return; // A successful Escape/click may already have destroyed its dialog.
+            return; // A successful Escape/click may already have hidden or destroyed its dialog.
         }
         if(!owns(e.hwnd)||!IsWindowVisible(e.hwnd)||(!IsWindowEnabled(e.hwnd)&&!release_event)){input_error="EDITOR_TARGET_LOST";release();return;}
         if(!release_event&&(!owns(input_window)||reinterpret_cast<ULONG_PTR>(GetPropW(input_window,identity_property))!=input_identity||geometry(input_window)["geometry"]!=input_geometry)){input_error="EDITOR_STALE_FRAME";release();return;}

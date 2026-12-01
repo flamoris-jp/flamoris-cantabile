@@ -132,6 +132,8 @@ def main(worker, plugin):
                 assert text.value == "private popup", repr(text.value)
                 input_to(private, [dict(op="click",x=220,y=80,button="left"),dict(op="key_press",key="Escape")])
                 wait(lambda: len(status()["windows"]) == 1)
+                assert user.IsWindow(ctypes.c_void_p(private["handle"])), "Fixture must retain its hidden popup"
+                assert not command("describe")["last_input_error"], command("describe")
 
                 # No confirmation UI: only a new native FILE dialog after VST input is admitted.
                 # A newly created generic #32770 must remain excluded.
@@ -167,6 +169,7 @@ def main(worker, plugin):
                 assert not command("describe")["last_input_error"],command("describe")
                 input_to(dialog,[dict(op="key_press",key="Tab"),dict(op="key_press",key="Escape")])
                 wait(lambda: len(status()["windows"])==1)
+                assert not command("describe")["last_input_error"], command("describe")
                 lost=command("input",window_id=dialog["window_id"],geometry=dialog["geometry"],actions=[dict(op="key_press",key="Enter")])
                 assert not lost["ok"],lost
                 trace = command("describe")["diagnostics"]["input_trace"]

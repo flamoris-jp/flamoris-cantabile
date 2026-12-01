@@ -134,7 +134,8 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));
             self->menu=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"No-focus menu fixture",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);return 0;
         }
-        if(msg==WM_KEYDOWN&&wp==VK_ESCAPE&&hwnd==self->popup){DestroyWindow(hwnd);self->popup=nullptr;return 0;}
+        // Some vendors hide their popup before its queued key-up instead of destroying it.
+        if(msg==WM_KEYDOWN&&wp==VK_ESCAPE&&hwnd==self->popup){ShowWindow(hwnd,SW_HIDE);return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F10){
             HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));
             self->popup=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"Plugin private popup",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);

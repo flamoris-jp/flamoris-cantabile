@@ -140,9 +140,15 @@ trace and a new screenshot. Do not infer that finding a dialog fixes menu input.
 Synthesizer V Studio 2 Plugin measurements found two distinct cases: clicking
 File created an unowned same-thread JUCE window using the embedded view's class;
 its manually opened native import dialog was an unowned `#32770` on another
-thread of the same worker. These measurements establish exclusion causes, not
-successful import or shortcut handling. The new automatic file-dialog path still needs
-commercial workstation acceptance. Cross-process windows remain excluded.
+thread of the same worker. At `a96e66622b99c352dcaa698fdce0ce3987024972`, the
+Windows workstation verified File → Import, automatic dialog detection without
+confirmation, screenshot capture, filename text entry, Tab and Escape cancellation.
+Cancellation exposed a trailing key-release error when the vendor hid its window;
+hidden targets now drain only queued release events, just like destroyed targets.
+The regression fixture retains a hidden popup and checks that no error remains.
+Actual file import and AVER singing remain unverified. Ctrl+Shift+I still did not
+open the import dialog and remains a separate input-compatibility issue.
+Cross-process windows remain excluded.
 
 Audio processing runs with transport stopped while the editor is open, passing
 GUI parameter changes to the processor and discarding audio. This is not live
