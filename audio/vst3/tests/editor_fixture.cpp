@@ -9,8 +9,12 @@
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include <string>
+#include <thread>
+#include <atomic>
+#include <vector>
 #define NOMINMAX
 #include <windows.h>
+#include <shobjidl.h>
 using namespace Steinberg;using namespace Steinberg::Vst;
 namespace{
 const FUID processor_id(0xD34D2222,0xFBE04019,0xB0503951,0xFEDC4321);
@@ -42,13 +46,34 @@ public:
 };
 class Controller;
 class View final:public CPluginView{
-    Controller& controller;HWND child{},edit{},foreign{};
+    Controller& controller;HWND child{},edit{},foreign{},unrelated_private{},popup{},menu{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
+    static INT_PTR CALLBACK dialog_proc(HWND h,UINT message,WPARAM wp,LPARAM){
+        if(message==WM_CLOSE||(message==WM_COMMAND&&LOWORD(wp)==IDCANCEL)){DestroyWindow(h);return TRUE;}return FALSE;
+    }
+    static HWND generic_dialog(){
+        struct DialogTemplate { DLGTEMPLATE dialog;WORD menu=0,window_class=0,title=0; } t{};
+        t.dialog.style=WS_POPUP|WS_CAPTION|WS_SYSMENU;t.dialog.dwExtendedStyle=WS_EX_NOACTIVATE;t.dialog.cx=220;t.dialog.cy=100;
+        HWND h=CreateDialogIndirectParamW(GetModuleHandleW(nullptr),&t.dialog,nullptr,dialog_proc,0);
+        CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,h,reinterpret_cast<HMENU>(11),GetModuleHandleW(nullptr),nullptr);
+        CreateWindowExW(0,L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,55,100,30,h,reinterpret_cast<HMENU>(IDCANCEL),GetModuleHandleW(nullptr),nullptr);
+        ShowWindow(h,SW_SHOWNOACTIVATE);return h;
+    }
+    static void file_dialog(){
+        IFileOpenDialog* dialog=nullptr;
+        if(SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)))){
+            dialog->SetTitle(L"Scoped fixture file dialog");dialog->SetOptions(FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR);
+            dialog->Show(nullptr);dialog->Release();
+        }
+    }
 public:
     explicit View(Controller& c):controller(c){rect={0,0,400,220};}
     tresult PLUGIN_API isPlatformTypeSupported(FIDString t)override{return std::string(t)==kPlatformTypeHWND?kResultTrue:kResultFalse;}
     tresult PLUGIN_API attached(void* parent,FIDString type)override;
-    tresult PLUGIN_API removed()override{if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);return CPluginView::removed();}
+    tresult PLUGIN_API removed()override{
+        if(secondary.joinable()){while(!secondary_id.load())std::this_thread::yield();PostThreadMessageW(secondary_id.load(),WM_QUIT,0,0);secondary.join();}
+        if(menu)DestroyWindow(menu);if(popup)DestroyWindow(popup);if(child)DestroyWindow(child);if(foreign)DestroyWindow(foreign);if(unrelated_private)DestroyWindow(unrelated_private);return CPluginView::removed();
+    }
 };
 class Controller final:public EditController{
 public:
@@ -60,22 +85,79 @@ public:
 };
 tresult View::attached(void* parent,FIDString type){
     auto r=CPluginView::attached(parent,type);if(r!=kResultOk)return r;
-    WNDCLASSW wc{};wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=proc;wc.lpszClassName=L"CantabileEditorFixture";
+    HMODULE module=nullptr;GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(proc),&module);
+    WNDCLASSW wc{};wc.hInstance=module;wc.lpfnWndProc=proc;wc.lpszClassName=L"CantabileEditorFixture";
     RegisterClassW(&wc);
     child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,0,0,400,220,static_cast<HWND>(parent),nullptr,wc.hInstance,this);
     edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,250,30,child,reinterpret_cast<HMENU>(11),wc.hInstance,nullptr);
     CreateWindowExW(0,L"BUTTON",L"Generate",WS_CHILD|WS_VISIBLE|WS_TABSTOP,10,60,140,35,child,reinterpret_cast<HMENU>(12),wc.hInstance,nullptr);
     // Same-process unrelated top-level window must never become a target.
     foreign=CreateWindowExW(0,L"STATIC",L"Unrelated fixture window",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
+    wc.lpszClassName=L"CantabileUnrelatedPrivateFixture";RegisterClassW(&wc);
+    unrelated_private=CreateWindowExW(WS_EX_NOACTIVATE,wc.lpszClassName,L"Unrelated private class",WS_POPUP|WS_VISIBLE,0,0,100,100,nullptr,nullptr,wc.hInstance,nullptr);
+    // Cross-thread owned and unowned windows are diagnostic candidates, never input targets.
+    secondary=std::thread([this,parent]{
+        auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        MSG msg{};PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
+        secondary_id=GetCurrentThreadId();
+        HWND owned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned secondary fixture",WS_POPUP|WS_CAPTION|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
+        HWND overlapped=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned overlapped fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
+        HWND unowned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        std::vector<HWND> generics{generic_dialog()};std::vector<std::thread> file_threads;
+        while(GetMessageW(&msg,nullptr,0,0)>0){
+            if(msg.message==WM_APP+11){
+                // Match vendors that retire the picker thread immediately on close.
+                file_threads.emplace_back([]{
+                    auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+                    file_dialog();if(SUCCEEDED(initialized))CoUninitialize();
+                });continue;
+            }
+            if(msg.message==WM_APP+12){generics.push_back(generic_dialog());continue;}
+            TranslateMessage(&msg);DispatchMessageW(&msg);
+        }
+        for(auto& thread:file_threads){
+            EnumThreadWindows(GetThreadId(thread.native_handle()),[](HWND h,LPARAM)->BOOL{
+                wchar_t cls[32]{};GetClassNameW(h,cls,32);
+                if(std::wstring(cls)==L"#32770")PostMessageW(h,WM_CLOSE,0,0);return TRUE;
+            },0);
+            thread.join();
+        }
+        for(auto h:generics)if(IsWindow(h))DestroyWindow(h);
+        if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
+        if(SUCCEEDED(com))CoUninitialize();
+    });
     return child?kResultOk:kResultFalse;
 }
 LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto self=reinterpret_cast<View*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(self){
+        if(msg==WM_KEYDOWN&&wp==VK_F11){PostThreadMessageW(self->secondary_id.load(),WM_APP+11,0,0);return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F12){PostThreadMessageW(self->secondary_id.load(),WM_APP+12,0,0);return 0;}
+        if(hwnd==self->menu){
+            if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+            if(msg==WM_SETFOCUS){DestroyWindow(hwnd);self->menu=nullptr;return 0;}
+            if(msg==WM_LBUTTONDOWN){SetPropW(hwnd,L"Fixture.Menu.Down",reinterpret_cast<HANDLE>(1));return 0;}
+            if(msg==WM_LBUTTONUP){
+                if(GetPropW(hwnd,L"Fixture.Menu.Down"))SetPropW(self->child,L"Fixture.Menu.Clicked",reinterpret_cast<HANDLE>(1));
+                DestroyWindow(hwnd);self->menu=nullptr;return 0;
+            }
+        }
+        if(msg==WM_KEYDOWN&&wp==VK_F7){
+            HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));
+            self->menu=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"No-focus menu fixture",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);return 0;
+        }
+        // Some vendors hide their popup before its queued key-up instead of destroying it.
+        if(msg==WM_KEYDOWN&&wp==VK_ESCAPE&&hwnd==self->popup){ShowWindow(hwnd,SW_HIDE);return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F10){
+            HINSTANCE module=reinterpret_cast<HINSTANCE>(GetClassLongPtrW(hwnd,GCLP_HMODULE));
+            self->popup=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"Plugin private popup",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);
+            CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,self->popup,reinterpret_cast<HMENU>(11),module,nullptr);return 0;
+        }
         if(msg==WM_KEYDOWN&&wp==VK_F5){self->controller.generate();return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F6){MessageBoxW(GetAncestor(hwnd,GA_ROOT),L"Owned synthetic popup",L"Fixture",MB_OKCANCEL);return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F8){HWND top=GetAncestor(hwnd,GA_ROOT);RECT r{};GetWindowRect(top,&r);SetWindowPos(top,nullptr,r.left+20,r.top+20,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);return 0;}
+        if(msg==WM_KEYDOWN&&wp==VK_F9){for(int n=0;n<140;++n)CreateWindowExW(0,L"STATIC",L"",WS_CHILD,0,0,1,1,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);return 0;}
         if(msg==WM_COMMAND&&LOWORD(wp)==12&&HIWORD(wp)==BN_CLICKED){self->controller.generate();return 0;}
     }
     return DefWindowProcW(hwnd,msg,wp,lp);

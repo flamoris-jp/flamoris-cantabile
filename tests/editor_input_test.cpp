@@ -15,6 +15,9 @@ int main(){
     check(R"([{"op":"double_click","x":10,"y":20,"button":"right"}])",true);
     check(R"([{"op":"mouse_down","x":1,"y":1,"button":"middle"},{"op":"mouse_up","x":1,"y":1,"button":"middle"}])",true);
     check(R"([{"op":"release_all"}])",true);
+    check(R"([{"op":"request_window_share","snapshot_id":"3","candidate_id":"d2"}])",false);
+    check(R"([{"op":"request_window_share","snapshot_id":"3","candidate_id":"d2","hwnd":123}])",false);
+    check(R"([{"op":"request_window_share","snapshot_id":"3","candidate_id":"d2"},{"op":"key_press","key":"Enter"}])",false);
     check(R"([])",false);check(R"([{"op":"exec","text":"anything"}])",false);
     check(R"([{"op":"text","text":"x","hwnd":42}])",false);
     check(R"([{"op":"key_press","key":"Win"}])",false);
