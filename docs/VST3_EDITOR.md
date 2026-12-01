@@ -146,6 +146,13 @@ confirmation, screenshot capture, filename text entry, Tab and Escape cancellati
 Cancellation exposed a trailing key-release error when the vendor hid its window;
 hidden targets now drain only queued release events, just like destroyed targets.
 The regression fixture retains a hidden popup and checks that no error remains.
+The follow-up workstation run at `6845aaede31479b020410079715ee0cb7fc6c382`
+still reported a trailing release error. The queue-join failure path now also
+drains trailing release events, and target loss uses one check to avoid a race
+between separate release and general-input checks. Other input retains its
+failure behavior. The fixture now starts each file picker on
+its own thread and verifies that the thread exits after Escape. Diagnostics use
+`release_thread_unavailable` for a release discarded at the queue-join boundary.
 Actual file import and AVER singing remain unverified. Ctrl+Shift+I still did not
 open the import dialog and remains a separate input-compatibility issue.
 Cross-process windows remain excluded.

@@ -105,7 +105,7 @@ def main(worker, plugin):
                 edit = ctypes.windll.user32.FindWindowExW(ctypes.c_void_p(child), None, "EDIT", None)
                 text = ctypes.create_unicode_buffer(256)
                 ctypes.windll.user32.SendMessageW(ctypes.c_void_p(edit),0x000D,256,ctypes.cast(text,ctypes.c_void_p))
-                assert text.value == "Akino 愛乃🦑", repr(text.value)
+                assert text.value == "Akino 愛乃🦑", (repr(text.value),command("describe"))
                 assert len(status()["windows"])==1,"Pre-existing file dialog was retroactively admitted"
                 # CI-only external cleanup of the deliberately unrelated pre-existing dialog.
                 user.SendMessageW(preexisting,0x0010,0,None)
@@ -150,6 +150,15 @@ def main(worker, plugin):
                 assert diagnostic["version"]==3
                 assert any(c["automatic_file_dialog"] and c["target_listed"] for c in diagnostic["candidates"]),diagnostic
                 assert not any(c["class_name"]=="CantabileVstWindowShareConsent" for c in diagnostic["candidates"]),diagnostic
+                kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+                kernel.OpenThread.argtypes=[ctypes.c_uint,ctypes.c_bool,ctypes.c_uint]
+                kernel.OpenThread.restype=ctypes.c_void_p
+                kernel.WaitForSingleObject.argtypes=[ctypes.c_void_p,ctypes.c_uint]
+                kernel.CloseHandle.argtypes=[ctypes.c_void_p]
+                user.GetWindowThreadProcessId.argtypes=[ctypes.c_void_p,ctypes.c_void_p]
+                dialog_thread=user.GetWindowThreadProcessId(ctypes.c_void_p(dialog["handle"]),None)
+                thread_handle=kernel.OpenThread(0x00100000,False,dialog_thread)
+                assert thread_handle,"Cannot observe fixture picker thread lifetime"
                 # Native filename field: Alt+N navigation, Unicode typing, Tab and Escape.
                 input_to(dialog,[dict(op="key_press",key="N",modifiers=["Alt"]),dict(op="text",text="native-thread-test.mid")])
                 matches=[]
@@ -169,6 +178,10 @@ def main(worker, plugin):
                 assert not command("describe")["last_input_error"],command("describe")
                 input_to(dialog,[dict(op="key_press",key="Tab"),dict(op="key_press",key="Escape")])
                 wait(lambda: len(status()["windows"])==1)
+                try:
+                    assert kernel.WaitForSingleObject(thread_handle,5000)==0,"Picker thread did not exit"
+                finally:
+                    kernel.CloseHandle(thread_handle)
                 assert not command("describe")["last_input_error"], command("describe")
                 lost=command("input",window_id=dialog["window_id"],geometry=dialog["geometry"],actions=[dict(op="key_press",key="Enter")])
                 assert not lost["ok"],lost

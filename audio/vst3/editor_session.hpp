@@ -326,7 +326,20 @@ class VisibleVstEditor {
             input_error="EDITOR_TARGET_LOST";release();return;
         }
         std::optional<EditorInputThread> input_thread;
-        try{input_thread.emplace(input_window);}catch(const Error& e){input_error=e.code;release();return;}
+        try{input_thread.emplace(input_window);}catch(const Error& error){
+            const auto& e=queue.front();
+            if(e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP){
+                // The native dialog thread can exit between the lifetime check and the
+                // queue join. Only discard its trailing release, never another input.
+                if(e.key){held.erase(e.key);keyboard[e.key]=0;SetKeyboardState(keyboard);}else mouse_held.erase(e.message-1);
+                if(input_trace.size()>=16)input_trace.erase(input_trace.begin());
+                input_trace.push_back({{"message",e.message},{"target_class",""},{"focus_matches_target",false},
+                    {"focus_fallback",false},{"target_is_child",false},{"route","release_thread_unavailable"},
+                    {"activation_result",0},{"focus_requested",false}});
+                queue.pop_front();return;
+            }
+            input_error=error.code;release();return;
+        }
         SetKeyboardState(keyboard); // AttachThreadInput resets native state; restore this bounded batch's state.
         auto e=queue.front();queue.pop_front();
         bool focus_fallback=false;
@@ -339,12 +352,13 @@ class VisibleVstEditor {
             }
         }
         const bool release_event=e.message==WM_KEYUP||e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP;
-        if(release_event&&(!owns(e.hwnd)||!IsWindowVisible(e.hwnd))){
-            if(e.key){held.erase(e.key);keyboard[e.key]=0;SetKeyboardState(keyboard);}
-            else mouse_held.erase(e.message-1);
-            return; // A successful Escape/click may already have hidden or destroyed its dialog.
+        if(!owns(e.hwnd)||!IsWindowVisible(e.hwnd)||(!IsWindowEnabled(e.hwnd)&&!release_event)){
+            if(release_event){
+                if(e.key){held.erase(e.key);keyboard[e.key]=0;SetKeyboardState(keyboard);}
+                else mouse_held.erase(e.message-1);
+            }else{input_error="EDITOR_TARGET_LOST";release();}
+            return; // One loss check: teardown can race between two separate checks.
         }
-        if(!owns(e.hwnd)||!IsWindowVisible(e.hwnd)||(!IsWindowEnabled(e.hwnd)&&!release_event)){input_error="EDITOR_TARGET_LOST";release();return;}
         if(!release_event&&(!owns(input_window)||reinterpret_cast<ULONG_PTR>(GetPropW(input_window,identity_property))!=input_identity||geometry(input_window)["geometry"]!=input_geometry)){input_error="EDITOR_STALE_FRAME";release();return;}
         bool alt_was_down=(keyboard[VK_MENU]&0x80)!=0;
         if(e.key){

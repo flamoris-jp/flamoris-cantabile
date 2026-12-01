@@ -103,11 +103,24 @@ tresult View::attached(void* parent,FIDString type){
         HWND owned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned secondary fixture",WS_POPUP|WS_CAPTION|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
         HWND overlapped=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Owned overlapped fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,static_cast<HWND>(parent),nullptr,GetModuleHandleW(nullptr),nullptr);
         HWND unowned=CreateWindowExW(WS_EX_NOACTIVATE,L"STATIC",L"Unowned secondary fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,100,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-        std::vector<HWND> generics{generic_dialog()};
+        std::vector<HWND> generics{generic_dialog()};std::vector<std::thread> file_threads;
         while(GetMessageW(&msg,nullptr,0,0)>0){
-            if(msg.message==WM_APP+11){file_dialog();continue;}
+            if(msg.message==WM_APP+11){
+                // Match vendors that retire the picker thread immediately on close.
+                file_threads.emplace_back([]{
+                    auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+                    file_dialog();if(SUCCEEDED(initialized))CoUninitialize();
+                });continue;
+            }
             if(msg.message==WM_APP+12){generics.push_back(generic_dialog());continue;}
             TranslateMessage(&msg);DispatchMessageW(&msg);
+        }
+        for(auto& thread:file_threads){
+            EnumThreadWindows(GetThreadId(thread.native_handle()),[](HWND h,LPARAM)->BOOL{
+                wchar_t cls[32]{};GetClassNameW(h,cls,32);
+                if(std::wstring(cls)==L"#32770")PostMessageW(h,WM_CLOSE,0,0);return TRUE;
+            },0);
+            thread.join();
         }
         for(auto h:generics)if(IsWindow(h))DestroyWindow(h);
         if(owned)DestroyWindow(owned);if(overlapped)DestroyWindow(overlapped);if(unowned)DestroyWindow(unowned);
