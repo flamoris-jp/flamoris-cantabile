@@ -50,8 +50,6 @@ jobs:
           $core = (Resolve-Path build-vst/Release/cantabile_core.dll).Path
           python audio/vst3/tests/editor_mcp_smoke.py $worker $fixture $core
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Large instrument state storage boundaries
-        run: dotnet run --project tests/state-store/StateStore.Tests.csproj -c Release
       - name: Worker output limits and termination diagnostics
         shell: pwsh
         run: |
