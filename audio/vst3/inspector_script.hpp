@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Included by renderer.cpp in its private namespace; no general-purpose evaluator.
 
-constexpr std::size_t maximum_state_bytes = 16 * 1024 * 1024;
+constexpr std::size_t maximum_state_bytes = 100 * 1024 * 1024;
 constexpr std::size_t maximum_script_bytes = 256 * 1024;
 constexpr std::size_t maximum_response_bytes = 4 * 1024 * 1024;
 constexpr std::uint64_t maximum_script_output_bytes = 128 * 1024 * 1024;

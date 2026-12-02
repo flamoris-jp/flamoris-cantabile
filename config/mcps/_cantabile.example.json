@@ -1436,7 +1436,7 @@
     },
     {
       "name": "instrument_state_set",
-      "description": "Copy a completed standard state artifact into the native track instance. Checks class identity; saved projects embed state (max 1 MiB/instance within project quota). The next async render applies it explicitly.",
+      "description": "Copy a completed standard state artifact (max 100 MiB) into the native track instance. Checks class identity; large states use private workspace references retained across saves and Undo/Redo. The next async render applies it explicitly.",
       "input_schema": {
         "type": "object",
         "properties": {

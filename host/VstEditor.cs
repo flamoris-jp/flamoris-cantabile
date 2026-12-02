@@ -210,7 +210,7 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
     internal byte[] State(CancellationToken token)
     {
         if (capturing) throw new McpFault("editor_busy");
-        _ = Command(new() { ["op"] = "snapshot" }, token).GetAwaiter().GetResult();
+        _ = Command(new() { ["op"] = "snapshot" }, token, 30).GetAwaiter().GetResult();
         return Workspace.ReadBounded(Path.Combine(directory!, "editor.vstpreset"), SoundShelf.MaximumStateBytes);
     }
     internal void Committed(JsonElement instrument) => instrumentDigest = Workspace.Digest(System.Text.Encoding.UTF8.GetBytes(instrument.GetRawText()));

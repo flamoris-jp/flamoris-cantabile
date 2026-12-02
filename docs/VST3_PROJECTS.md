@@ -51,8 +51,9 @@ New catalog instrument objects are closed:
 snapshot, including component/controller state. It is embedded in the native
 project, independent of export-artifact retention. There is no required preset:
 an instrument whose default state works can render immediately. A state snapshot
-is limited to 1 MiB per instance and the host's existing aggregate 2 MiB project
-budget still applies; oversized states fail explicitly. The low-level native
+is limited to 100 MiB per instance. States above 1 MiB use managed workspace
+references; the existing 2 MiB project JSON budget still applies. See
+[storage, portability and exact bounds](LARGE_STATES.md). The low-level native
 project limit is unchanged (32 MiB). State capture does not authorize publishing
 commercial presets to source control.
 
@@ -186,7 +187,7 @@ mix; previously published artifacts remain immutable. Jobs live until host
 shutdown (32 retained job records); completed files/projects survive restarts.
 Running jobs are cancelled on shutdown and are not resumed automatically.
 
-Limits: 32 active parts, 1 MiB MIDI per part / 16 MiB total snapshot, existing
+Limits: 32 active parts, 512 MiB of state per snapshot, 1 MiB MIDI per part / 16 MiB total snapshot, existing
 128 MiB artifact and 512 MiB workspace quotas, plus a conservative 512 MiB
 aggregate temporary-source/stem/mix budget. `max_seconds` includes the two-second
 tail and is limited to 1..600 per part; actual allowable length can be shorter

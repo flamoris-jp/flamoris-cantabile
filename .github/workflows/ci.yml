@@ -60,6 +60,8 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2
       - run: dotnet build host/Flamoris.Cantabile.Host.csproj -c Release
+      - name: Large instrument state storage boundaries
+        run: dotnet run --project tests/state-store/StateStore.Tests.csproj -c Release
       - run: dotnet run --project tests/editor-host/EditorHost.Tests.csproj -c Release
       - name: MCP and workspace integration tests
         env:

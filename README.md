@@ -27,6 +27,10 @@ and human review remain separate evidence; commercial-instrument acceptance is p
 
 The development host also supports [VST3 output capture and sound-specific performance declarations](docs/VST3_PERFORMANCE.md): asynchronous MIDI capture, explicit append to a new native track, operator-selected standard preset ingress, and sourced MIDI/parameter declarations. SDK fixture acceptance is separate from commercial library and deployed Hub acceptance.
 
+Development source now supports [100 MiB standard states](docs/LARGE_STATES.md)
+through private workspace references for larger presets. Existing inline states
+remain compatible; publication and commercial workstation restoration are pending.
+
 An opt-in [persistent Windows VST3 editor](docs/VST3_EDITOR.md) adds scoped mouse,
 key and Unicode input, FLAMORIS Capture screenshots of the editor and owned
 popups, explicit native state commit and same-instance MIDI capture. This hosts

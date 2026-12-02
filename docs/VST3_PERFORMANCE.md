@@ -148,8 +148,8 @@ An anonymous automation slot is not inferred to be a library selector. Program
 metadata is not a list of installed internal libraries. Program parameters can
 only use the existing validated public parameter path where exposed. No private
 API, DRM bypass, preset scraping, commercial phrase distribution or AI training
-is added. States exceeding the existing 1 MiB/project budgets fail; they require
-measured product-specific follow-up rather than an unbounded quota increase.
+is added. States above the inline budget use [managed state references](LARGE_STATES.md),
+with a 100 MiB per-state bound. Other project/transport limits remain bounded.
 Wrapper load failure remains confined to its worker; other instruments continue.
 
 ## Performance declarations on a saved sound

@@ -11,7 +11,21 @@ public sealed class BandRenderer(Workspace workspace, VstCatalog catalog)
     internal Part[] Prepare(JsonElement plan)
     {
         if (!File.Exists(worker)) throw new McpFault("vst_backend_unavailable");
-        var parts = plan.GetProperty("parts").EnumerateArray().Select(p => {
+        var projected = plan.GetProperty("parts").EnumerateArray().ToArray();
+        if (projected.Length is < 1 or > 32) throw new McpFault("render_track_limit");
+        long stateBytes = 0;
+        foreach (var part in projected)
+        {
+            var instrument = part.GetProperty("instrument");
+            if (instrument.TryGetProperty("state_ref", out var reference)) stateBytes += reference.GetProperty("size_bytes").GetInt32();
+            else if (instrument.TryGetProperty("state_base64", out var inline))
+            {
+                string text = inline.GetString()!;
+                stateBytes += text.Length / 4L * 3 - (text.EndsWith("==", StringComparison.Ordinal) ? 2 : text.EndsWith("=", StringComparison.Ordinal) ? 1 : 0);
+            }
+            if (stateBytes > 512L * 1024 * 1024) throw TrackFailure("render_state_limit", part.GetProperty("track_id").GetString()!);
+        }
+        var parts = projected.Select(p => {
             string track = p.GetProperty("track_id").GetString()!;
             var instrument = p.GetProperty("instrument");
             if (!instrument.TryGetProperty("catalog_id", out var id)) throw TrackFailure("instrument_unassigned", track);
@@ -19,7 +33,8 @@ public sealed class BandRenderer(Workspace workspace, VstCatalog catalog)
             try { entry = catalog.Resolve(id.GetString()!); }
             catch (McpFault failure) { throw TrackFailure(failure.Code, track); }
             if (instrument.TryGetProperty("plugin_version", out var version) && version.GetString() != entry.Version) throw TrackFailure("sound_version_mismatch", track);
-            byte[]? state = State(instrument);
+            byte[]? state;
+            try { state = workspace.ReadInstrumentState(instrument); } catch (McpFault failure) { throw TrackFailure(failure.Code, track); }
             if (state is not null) { try { SoundShelf.ValidateState(state, entry.ClassId); } catch (McpFault failure) { throw TrackFailure(failure.Code, track); } }
             return new Part(track, entry, state, Convert.FromBase64String(p.GetProperty("midi_base64").GetString()!),
                 p.GetProperty("volume").GetDouble(), p.GetProperty("pan").GetDouble(),
@@ -30,7 +45,6 @@ public sealed class BandRenderer(Workspace workspace, VstCatalog catalog)
         if (parts.Length is < 1 or > 32) throw new McpFault("render_track_limit");
         return parts;
     }
-    internal static byte[]? State(JsonElement instrument) => instrument.TryGetProperty("state_base64", out var s) ? Convert.FromBase64String(s.GetString()!) : null;
     private static WorkerFailure TrackFailure(string code, string track, WorkerFailure? source = null)
     {
         var summary = JsonSerializer.SerializeToNode(new { code, track_id = track,
