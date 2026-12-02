@@ -1,4 +1,5 @@
 #include <array>
+#include "pluginterfaces/base/ibstream.h"
 // SPDX-License-Identifier: Apache-2.0
 // Original synthetic editor/parameter/MIDI-output fixture. Never packaged as an instrument.
 #include "public.sdk/source/vst/vstaudioeffect.h"
