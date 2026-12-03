@@ -57,8 +57,8 @@ operator's private workspace ACL. No state is added to source control.
 | Limit | Value |
 | --- | --- |
 | Sounds | 128 per workspace |
-| Standard state | 1 MiB per sound/track |
-| Retained state total | 64 MiB, separate from export quota |
+| Standard state | 100 MiB per sound/track; managed reference above 1 MiB |
+| Retained state total | 1 GiB, separate from export quota; see [managed retention](LARGE_STATES.md) |
 | Record size | 1,500,000 bytes including base64/metadata |
 | Search page | default 16, maximum 32 |
 | Native project | existing 2 MiB JSON budget, including embedded state |

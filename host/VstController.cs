@@ -11,7 +11,7 @@ namespace Flamoris.Cantabile.Host;
 public sealed partial class VstController(Workspace workspace)
 {
     private const int MaximumScriptBytes = 256 * 1024;
-    private const int MaximumStateBytes = 16 * 1024 * 1024;
+    private const int MaximumStateBytes = Workspace.MaximumInstrumentStateBytes;
     private readonly string? renderer = Environment.GetEnvironmentVariable("CANTABILE_RENDERER");
     private readonly string? module = Environment.GetEnvironmentVariable("CANTABILE_VST3_MODULE");
     private readonly string? preset = Environment.GetEnvironmentVariable("CANTABILE_VST3_PRESET");

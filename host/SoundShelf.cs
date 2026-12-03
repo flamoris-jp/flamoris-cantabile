@@ -9,14 +9,14 @@ namespace Flamoris.Cantabile.Host;
 /// <summary>Private, durable sound snapshots. Never an alternate project editor.</summary>
 public sealed class SoundShelf(Workspace workspace, VstCatalog catalog)
 {
-    public const int MaximumStateBytes = 1024 * 1024;
+    public const int MaximumStateBytes = Workspace.MaximumInstrumentStateBytes;
     private const int MaximumRecordBytes = 1500000, MaximumSounds = 128;
-    private const long MaximumTotalStateBytes = 64L * 1024 * 1024;
+    private const long MaximumTotalStateBytes = Workspace.MaximumStoredStateBytes;
     private readonly object gate = new();
     public sealed record Verification(bool InitialAudible, bool RestoredAudible, bool HumanReviewed, string Evidence, string? CheckedAt);
     public sealed record Entry(string SoundId, string DisplayName, string Category, string[] Roles, string[] Tags,
         string ClassificationSource, string CatalogId, string ClassId, string PluginVersion, string StateBase64,
-        string StateSha256, int StateSize, int WarmupMs, bool Realtime, string CreatedAt, Verification Verification, int PrerollMs = 0, JsonElement? Performance = null);
+        string StateSha256, int StateSize, int WarmupMs, bool Realtime, string CreatedAt, Verification Verification, int PrerollMs = 0, JsonElement? Performance = null, JsonElement? StateReference = null);
     private string FilePath(string id)
     {
         if (!id.StartsWith("sound-", StringComparison.Ordinal) || !Guid.TryParseExact(id[6..], "N", out _)) throw new McpFault("invalid_sound_id");
@@ -59,32 +59,11 @@ public sealed class SoundShelf(Workspace workspace, VstCatalog catalog)
     }
     // Validate the standard container before retaining it. Plugin-level state
     // semantics/sample availability still require an actual worker render.
-    internal static void ValidateState(byte[] bytes, string classId)
+    internal static void ValidateState(byte[] bytes, string classId) => Workspace.ValidateInstrumentState(bytes, classId);
+    private byte[] State(Entry entry)
     {
-        if (bytes.Length is < 48 or > MaximumStateBytes || Encoding.ASCII.GetString(bytes, 0, 4) != "VST3" ||
-            BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4, 4)) != 1 ||
-            !Encoding.ASCII.GetString(bytes, 8, 32).Equals(classId, StringComparison.OrdinalIgnoreCase)) throw new McpFault("invalid_instrument_state");
-        long offset = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(40, 8));
-        if (offset < 48 || offset > bytes.Length - 8) throw new McpFault("invalid_instrument_state");
-        int start = (int)offset;
-        if (Encoding.ASCII.GetString(bytes, start, 4) != "List") throw new McpFault("invalid_instrument_state");
-        int count = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(start + 4, 4));
-        if (count is < 1 or > 128 || count * 20L > bytes.Length - offset - 8) throw new McpFault("invalid_instrument_state");
-        bool component = false; var ranges = new List<(long Start, long End)>(); var ids = new HashSet<string>();
-        for (int i = 0; i < count; ++i)
-        {
-            int item = start + 8 + i * 20; string id = Encoding.ASCII.GetString(bytes, item, 4);
-            long position = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(item + 4, 8));
-            long size = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(item + 12, 8));
-            if (!ids.Add(id) || position < 48 || size < 0 || position > offset || size > offset - position ||
-                ranges.Any(r => position < r.End && position + size > r.Start)) throw new McpFault("invalid_instrument_state");
-            ranges.Add((position, position + size)); component |= id == "Comp" && size > 0;
-        }
-        if (!component) throw new McpFault("invalid_instrument_state");
-    }
-    internal static byte[] State(Entry entry)
-    {
-        byte[] bytes = Convert.FromBase64String(entry.StateBase64);
+        byte[] bytes = entry.StateReference is { } reference ? workspace.ReadStateReference(reference) : Convert.FromBase64String(entry.StateBase64);
+        if (entry.StateReference is not null && entry.StateBase64.Length != 0) throw new McpFault("sound_state_corrupt");
         if (bytes.Length != entry.StateSize || Workspace.Digest(bytes) != entry.StateSha256) throw new McpFault("sound_state_corrupt");
         ValidateState(bytes, entry.ClassId); return bytes;
     }
@@ -153,10 +132,10 @@ public sealed class SoundShelf(Workspace workspace, VstCatalog catalog)
             if (ids.Sum(id => (long)Read(id).StateSize) + state.Length > MaximumTotalStateBytes) throw new McpFault("sound_quota");
             var entry = new Entry("sound-" + Guid.NewGuid().ToString("N"), Text(input, "display_name"), Text(input, "category", 64),
                 Labels(input, "roles"), Labels(input, "tags"), Text(input, "classification_source", 512), instrument.Id, instrument.ClassId,
-                instrument.Version, Convert.ToBase64String(state), Workspace.Digest(state), state.Length,
+                instrument.Version, state.Length <= Workspace.MaximumInlineStateBytes ? Convert.ToBase64String(state) : "", Workspace.Digest(state), state.Length,
                 input.TryGetProperty("warmup_ms", out var warmup) ? warmup.GetInt32() : 0,
                 input.TryGetProperty("realtime", out var realtime) && realtime.GetBoolean(), DateTime.UtcNow.ToString("O"), new(false, false, false, "", null),
-                input.TryGetProperty("preroll_ms", out var preroll) ? preroll.GetInt32() : 0);
+                input.TryGetProperty("preroll_ms", out var preroll) ? preroll.GetInt32() : 0, StateReference: state.Length > Workspace.MaximumInlineStateBytes ? workspace.RetainInstrumentState(state, instrument.ClassId) : null);
             Write(entry, false); return JsonSerializer.SerializeToElement(View(entry));
         }
     }
@@ -250,8 +229,15 @@ public sealed class SoundShelf(Workspace workspace, VstCatalog catalog)
             return JsonSerializer.SerializeToElement(View(entry));
         }
     }
-    internal static object Instrument(Entry entry) => new { backend = "vst3", catalog_id = entry.CatalogId, state_base64 = entry.StateBase64,
-        sound_id = entry.SoundId, plugin_version = entry.PluginVersion, warmup_ms = entry.WarmupMs, realtime = entry.Realtime, preroll_ms = entry.PrerollMs, performance = entry.Performance };
+    internal static object Instrument(Entry entry)
+    {
+        var instrument = JsonSerializer.SerializeToNode(new { backend = "vst3", catalog_id = entry.CatalogId,
+            sound_id = entry.SoundId, plugin_version = entry.PluginVersion, warmup_ms = entry.WarmupMs,
+            realtime = entry.Realtime, preroll_ms = entry.PrerollMs, performance = entry.Performance })!.AsObject();
+        if (entry.StateReference is { } reference) instrument["state_ref"] = JsonNode.Parse(reference.GetRawText());
+        else instrument["state_base64"] = entry.StateBase64;
+        return instrument;
+    }
 
     // Original, fixed test notes. No bundled/vendor phrase collections.
     internal static byte[] PreviewMidi(string phrase)

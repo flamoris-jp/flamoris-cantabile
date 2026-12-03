@@ -45,7 +45,7 @@ posting F11. This uses only `SetFocus` on the same process/UI queue: no
 `SetForegroundWindow`, `AttachThreadInput`, desktop input or unrelated window.
 An ambiguous, foreign or unavailable native focus target remains unsupported.
 
-The result is one immutable `.vstpreset` artifact (existing 1 MiB bound), selected
+The result is one immutable `.vstpreset` artifact (100 MiB bound), selected
 IDs and source revision. It reports `audible_verified:false` and
 `project_changed:false`. Preparation never edits the current project or shelf.
 Assign the matching catalog class, use `instrument_state_set`, render original

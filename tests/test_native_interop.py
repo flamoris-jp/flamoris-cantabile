@@ -602,5 +602,26 @@ class NativeInteropTests(unittest.TestCase):
         self.assertEqual(self.project(), saved)
 
 
+    def test_managed_large_state_metadata_roundtrip_history_and_plan(self):
+        reference = {"sha256": "a" * 64, "size_bytes": 100 * 1024 * 1024, "class_id": "AB" * 16}
+        instrument = {"backend": "vst3", "catalog_id": "vst3-test", "state_ref": reference}
+        self.loaded({"schema_version": 1, "ppq": 480, "tracks": [{"id": "a", "end_tick": 480, "events": [{"kind": "note", "tick": 0, "duration": 240, "pitch": 60, "velocity": 90}], "instrument": instrument}]})
+        saved = self.project()
+        self.assertEqual(self.good(self.call("audio.plan"))["parts"][0]["instrument"], instrument)
+        self.good(self.edit({"op": "track.update", "track_id": "a", "patch": {"instrument": None}}))
+        self.good(self.call("history.undo", mutate=True))
+        self.assertEqual(self.project(), saved)
+        self.loaded(json.loads(json.dumps(saved)))
+        self.assertEqual(self.project(), saved)
+        for bad in ({**reference, "size_bytes": 100 * 1024 * 1024 + 1}, {**reference, "size_bytes": True},
+                    {**reference, "size_bytes": 48.5}, {**reference, "sha256": "../" + "a" * 61},
+                    {**reference, "class_id": "bad"}, {**reference, "path": "private.vstpreset"}):
+            self.assertFalse(self.edit({"op": "track.update", "track_id": "a", "patch": {"instrument": {**instrument, "state_ref": bad}}})["ok"])
+            self.assertEqual(self.project(), saved)
+        ambiguous = {**instrument, "state_base64": base64.b64encode(b"VST3" + b"\0" * 44).decode()}
+        self.assertFalse(self.edit({"op": "track.update", "track_id": "a", "patch": {"instrument": ambiguous}})["ok"])
+        self.assertEqual(self.project(), saved)
+
+
 if __name__ == "__main__":
     unittest.main()

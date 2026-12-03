@@ -145,7 +145,7 @@ the trusted initial `--preset`, then apply parameter changes before rendering.
 | File kinds | MIDI inputs `.mid`; WAV outputs `.wav`; state input/output `.vstpreset` |
 | New output files | At most 16; existing files are not overwritten |
 | Combined new output size | At most 128 MiB across WAV and state outputs |
-| State size | At most 16 MiB per worker state |
+| State size | At most 100 MiB per worker state; see [managed storage](LARGE_STATES.md) |
 | Native response body | At most 4 MiB |
 | Inspector | At most 16384 parameters, 64 buses per type/direction, 1024 units, 256 program lists and 16384 total programs |
 

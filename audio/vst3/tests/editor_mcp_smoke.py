@@ -63,6 +63,36 @@ def main(worker, plugin, core):
             assert state[:4]==b"VST3" and struct.pack("<d",0.75) in state
             assert client.tool("history_undo",{})["project"]==before
             client.tool("vst_editor_close",args)
+            # A real worker snapshot exceeds both the former per-state bound
+            # and the whole project JSON budget. Only metadata enters the project.
+            opened=client.tool("vst_editor_open",{"track_id":"source"})
+            args={"track_id":"source","session_id":opened["session_id"]}
+            top=user.FindWindowW("CantabileVstEditor",None)
+            child=user.FindWindowExW(top,None,"CantabileEditorFixture",None)
+            user.SendMessageW(child,0x0100,0x73,1)  # Fixture F4 -> >2 MiB standard state.
+            user.SendMessageW(child,0x0101,0x73,0xC0000001)
+            time.sleep(0.08)
+            large=client.tool("vst_editor_state_commit",args)["project"]
+            instrument=large["tracks"][0]["instrument"]
+            assert "state_base64" not in instrument and instrument["state_ref"]["size_bytes"]>2*1024*1024, instrument
+            assert len(str(large))<8192
+            client.tool("vst_editor_close",args)
+            sound=client.tool("sound_register",{"track_id":"source","display_name":"Large synthetic state","category":"test","classification_source":"Original editor fixture >2 MiB"})
+            client.tool("sound_assign",{"track_id":"source","sound_id":sound["sound_id"]})
+            client.tool("project_save",{"name":"large-editor.cantabile.json"})
+            client.close();client=test_host.Client(directory)
+            restored=client.tool("project_open",{"name":"large-editor.cantabile.json","discard_unsaved":True})["project"]
+            assert restored["tracks"][0]["instrument"]["state_ref"]==instrument["state_ref"]
+            # Both persistent GUI restoration and non-GUI worker capture resolve
+            # the managed state with class/hash validation after a host restart.
+            opened=client.tool("vst_editor_open",{"track_id":"source"})
+            args={"track_id":"source","session_id":opened["session_id"]}
+            captured=wait(client,client.tool("vst_editor_capture_begin",{**args,"max_seconds":8}))["result"]
+            assert captured["event_count"]==2,captured
+            client.tool("vst_editor_close",args)
+            captured=wait(client,client.tool("vst_capture_begin",{"track_id":"source","max_seconds":8}))["result"]
+            assert captured["event_count"]==2,captured
+
             # Cancel immediately, including before the job callback starts; reservation and worker must be released.
             opened=client.tool("vst_editor_open",{"track_id":"source"})
             args={"track_id":"source","session_id":opened["session_id"]}

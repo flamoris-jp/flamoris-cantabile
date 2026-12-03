@@ -95,7 +95,7 @@ public sealed partial class EditorHost : IMcpHost, IAsyncDisposable
         if (!track.TryGetProperty("instrument", out var instrument) || !instrument.TryGetProperty("catalog_id", out var id)) throw new McpFault("instrument_unassigned");
         var entry = Catalog.Resolve(id.GetString()!);
         if (instrument.TryGetProperty("plugin_version", out var version) && version.GetString() != entry.Version) throw new McpFault("sound_version_mismatch");
-        byte[]? state = BandRenderer.State(instrument);
+        byte[]? state = workspace.ReadInstrumentState(instrument);
         if (state is not null) SoundShelf.ValidateState(state, entry.ClassId);
         return (entry, state, instrument.TryGetProperty("preroll_ms", out var preroll) ? preroll.GetInt32() : 0);
     }
@@ -121,7 +121,7 @@ public sealed partial class EditorHost : IMcpHost, IAsyncDisposable
         // Retain loading conditions, but a newly supplied state no longer has
         // the previously assigned shelf identity.
         var instrument = JsonNode.Parse(Track(trackId).GetProperty("instrument").GetRawText())!.AsObject();
-        instrument.Remove("sound_id"); instrument.Remove("performance"); instrument["state_base64"] = Convert.ToBase64String(bytes);
+        instrument.Remove("sound_id"); instrument.Remove("performance"); workspace.SetInstrumentState(instrument, bytes, target.Entry!.ClassId);
         return UpdateInstrument(trackId, instrument);
     }
     private JsonElement RenderStatus(string id)
@@ -256,17 +256,17 @@ public sealed partial class EditorHost : IMcpHost, IAsyncDisposable
         yield return new HostTool<JsonElement>("instrument_clear", "Remove a track's instrument assignment and stored state through native Undo/Redo.",
             Schema(new { track_id = new { type = "string", maxLength = 128 } }, ["track_id"]), OperationKind.Transaction,
             x => { Decode(x, "track_id"); _ = Text(x, "track_id"); return x; }, (ctx, x, _) => ctx.CommitAsync(() => UpdateInstrument(Text(x, "track_id"), null)));
-        yield return new HostTool<JsonElement>("instrument_state_set", "Copy a completed standard state artifact into the native track instance. Checks class identity; saved projects embed state (max 1 MiB/instance within project quota). The next async render applies it explicitly.",
+        yield return new HostTool<JsonElement>("instrument_state_set", "Copy a completed standard state artifact (max 100 MiB) into the native track instance. Checks class identity; large states use private workspace references retained across saves and Undo/Redo. The next async render applies it explicitly.",
             Schema(new { track_id = new { type = "string", maxLength = 128 }, file_id = new { type = "string", maxLength = 32 } }, ["track_id", "file_id"]), OperationKind.Transaction,
             x => { Decode(x, "track_id", "file_id"); _ = Text(x, "track_id"); _ = Text(x, "file_id", 32); return x; }, (ctx, x, _) => ctx.CommitAsync(() => InstrumentState(x)));
         yield return new HostTool<JsonElement>("instrument_state_import", "Import an operator-selected standard VST3 preset (base64, max 1 MiB) into one assigned track. Checks container/class and commits one native edit; resets stale sound/performance identity. Does not read arbitrary paths or certify sample availability.",
             Schema(new { track_id = new { type = "string", maxLength = 128 }, data_base64 = new { type = "string", maxLength = 1398104 } }, ["track_id", "data_base64"]), OperationKind.Transaction,
-            x => { Decode(x, "track_id", "data_base64"); _ = Text(x, "track_id"); if (Convert.FromBase64String(Text(x, "data_base64", 1398104)).Length > SoundShelf.MaximumStateBytes) throw new ArgumentException(); return x; },
+            x => { Decode(x, "track_id", "data_base64"); _ = Text(x, "track_id"); if (Convert.FromBase64String(Text(x, "data_base64", 1398104)).Length > Workspace.MaximumInlineStateBytes) throw new ArgumentException(); return x; },
             (ctx, x, _) => ctx.CommitAsync(() => {
                 string id = Text(x, "track_id"); var target = Target(x); byte[] bytes = Convert.FromBase64String(Text(x, "data_base64", 1398104));
                 SoundShelf.ValidateState(bytes, target.Entry!.ClassId);
                 var instrument = JsonNode.Parse(Track(id).GetProperty("instrument").GetRawText())!.AsObject();
-                instrument.Remove("sound_id"); instrument.Remove("performance"); instrument["state_base64"] = Convert.ToBase64String(bytes);
+                instrument.Remove("sound_id"); instrument.Remove("performance"); workspace.SetInstrumentState(instrument, bytes, target.Entry!.ClassId);
                 instrument["plugin_version"] = target.Entry.Version; return UpdateInstrument(id, instrument);
             }));
         yield return new HostTool<JsonElement>("vst_script_begin", "Start a bounded asynchronous write script on a track instance (or legacy configured instrument). Requires SCRIPT_WRITE opt-in. Poll vst_job_status for outputs or typed rollback/audit summary; use instrument_state_set to retain a saved state.",

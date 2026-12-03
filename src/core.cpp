@@ -82,10 +82,10 @@ void validate_provenance(const json& p) {
 void validate_instrument(const json& instrument) {
     require(instrument.is_object(), "instrument must be an object");
     // Legacy opaque instrument settings remain round-trippable. Catalog-backed
-    // VST instances use a closed, portable contract with no machine paths.
+    // VST instances use a closed contract with no machine paths.
     if (!instrument.contains("catalog_id")) return;
     for (auto it = instrument.begin(); it != instrument.end(); ++it)
-        require(it.key() == "backend" || it.key() == "catalog_id" || it.key() == "state_base64" ||
+        require(it.key() == "backend" || it.key() == "catalog_id" || it.key() == "state_base64" || it.key() == "state_ref" ||
                 it.key() == "sound_id" || it.key() == "plugin_version" || it.key() == "warmup_ms" || it.key() == "realtime" || it.key() == "preroll_ms" || it.key() == "performance", "Unknown catalog instrument field");
     if (instrument.contains("performance") && !instrument["performance"].is_null()) cantabile::validate_performance(instrument["performance"]);
     require(instrument.value("backend", "") == "vst3", "Catalog instruments require VST3");
@@ -95,6 +95,16 @@ void validate_instrument(const json& instrument) {
     if (instrument.contains("warmup_ms")) field_number(instrument, "warmup_ms", 0, 30000);
     if (instrument.contains("preroll_ms")) field_number(instrument, "preroll_ms", 0, 30000);
     if (instrument.contains("realtime")) require(instrument["realtime"].is_boolean(), "Invalid real-time setting");
+    require(!(instrument.contains("state_base64") && instrument.contains("state_ref")), "Ambiguous instrument state");
+    if (instrument.contains("state_ref")) {
+        const auto& reference = instrument.at("state_ref");
+        require(reference.is_object() && reference.size() == 3 && reference.contains("sha256") && reference.contains("size_bytes") && reference.contains("class_id"), "Invalid instrument state reference");
+        auto hash = string_field(reference, "sha256", 64);
+        require(hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }), "Invalid state digest");
+        auto class_id = string_field(reference, "class_id", 32);
+        require(class_id.size() == 32 && std::all_of(class_id.begin(), class_id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }), "Invalid state class");
+        field_number(reference, "size_bytes", 48, 100 * 1024 * 1024);
+    }
     if (instrument.contains("state_base64")) {
         auto text = string_field(instrument, "state_base64", 1398104);
         try {

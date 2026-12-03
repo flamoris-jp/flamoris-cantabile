@@ -50,7 +50,7 @@ public sealed partial class EditorHost
             x=>EditorInput(x,"track_id","session_id"),(ctx,x,token)=>ctx.CommitAsync(()=>{
                 DemandEditor(x);var target=Target(x);byte[] state=Editor.State(token);SoundShelf.ValidateState(state,target.Entry!.ClassId);
                 var instrument=JsonNode.Parse(Track(Text(x,"track_id")).GetProperty("instrument").GetRawText())!.AsObject();
-                instrument.Remove("sound_id");instrument.Remove("performance");instrument["state_base64"]=Convert.ToBase64String(state);instrument["plugin_version"]=target.Entry.Version;
+                instrument.Remove("sound_id");instrument.Remove("performance");workspace.SetInstrumentState(instrument,state,target.Entry!.ClassId);instrument["plugin_version"]=target.Entry.Version;
                 var result=UpdateInstrument(Text(x,"track_id"),instrument);Editor.Committed(Track(Text(x,"track_id")).GetProperty("instrument"));return result;
             }));
         yield return new HostTool<JsonElement>("vst_editor_capture_begin", "Capture generated MIDI from the SAME live editor instance, using the current track's score/tempo. Input is blocked during capture; result artifacts use existing preview/import. Cancelling terminates this editor.",

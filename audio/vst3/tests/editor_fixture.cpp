@@ -1,3 +1,5 @@
+#include <array>
+#include "pluginterfaces/base/ibstream.h"
 // SPDX-License-Identifier: Apache-2.0
 // Original synthetic editor/parameter/MIDI-output fixture. Never packaged as an instrument.
 #include "public.sdk/source/vst/vstaudioeffect.h"
@@ -27,7 +29,11 @@ public:
     tresult PLUGIN_API initialize(FUnknown* context)override{
         auto r=AudioEffect::initialize(context);if(r==kResultOk){addAudioOutput(STR16("Main"),SpeakerArr::kStereo);addEventInput(STR16("In"));addEventOutput(STR16("Out"));}return r;
     }
-    tresult PLUGIN_API getState(IBStream* s)override{IBStreamer stream(s,kLittleEndian);return stream.writeDouble(value)?kResultOk:kResultFalse;}
+    tresult PLUGIN_API getState(IBStream* s)override{
+        IBStreamer stream(s,kLittleEndian);if(!stream.writeDouble(value))return kResultFalse;
+        if(value>=1.0){std::array<char,4096> padding{};for(int i=0;i<512;++i){int32 written=0;if(s->write(padding.data(),static_cast<int32>(padding.size()),&written)!=kResultOk||written!=static_cast<int32>(padding.size()))return kResultFalse;}}
+        return kResultOk;
+    }
     tresult PLUGIN_API setState(IBStream* s)override{IBStreamer stream(s,kLittleEndian);return stream.readDouble(value)?kResultOk:kResultFalse;}
     tresult PLUGIN_API process(ProcessData& data)override{
         if(data.inputParameterChanges)for(int32 n=0;n<data.inputParameterChanges->getParameterCount();++n){
@@ -81,6 +87,7 @@ public:
     tresult PLUGIN_API initialize(FUnknown* c)override{auto r=EditController::initialize(c);if(r==kResultOk)parameters.addParameter(STR16("Generated"),nullptr,0,0,ParameterInfo::kCanAutomate,100);return r;}
     tresult PLUGIN_API setComponentState(IBStream* s)override{IBStreamer stream(s,kLittleEndian);double v=0;if(!stream.readDouble(v))return kResultFalse;setParamNormalized(100,v);return kResultOk;}
     IPlugView* PLUGIN_API createView(FIDString name)override{return std::string(name)==ViewType::kEditor?new View(*this):nullptr;}
+    void generateLarge(){beginEdit(100);setParamNormalized(100,1.0);performEdit(100,1.0);endEdit(100);}
     void generate(){beginEdit(100);setParamNormalized(100,0.75);performEdit(100,0.75);endEdit(100);}
 };
 tresult View::attached(void* parent,FIDString type){
@@ -154,6 +161,7 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
             self->popup=CreateWindowExW(WS_EX_NOACTIVATE,L"CantabileEditorFixture",L"Plugin private popup",WS_POPUP|WS_VISIBLE,0,0,250,100,nullptr,nullptr,module,self);
             CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER,10,10,180,30,self->popup,reinterpret_cast<HMENU>(11),module,nullptr);return 0;
         }
+        if(msg==WM_KEYDOWN&&wp==VK_F4){self->controller.generateLarge();return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F5){self->controller.generate();return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F6){MessageBoxW(GetAncestor(hwnd,GA_ROOT),L"Owned synthetic popup",L"Fixture",MB_OKCANCEL);return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F8){HWND top=GetAncestor(hwnd,GA_ROOT);RECT r{};GetWindowRect(top,&r);SetWindowPos(top,nullptr,r.left+20,r.top+20,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);return 0;}

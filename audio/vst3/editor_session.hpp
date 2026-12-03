@@ -417,7 +417,7 @@ class VisibleVstEditor {
             if(busy||!queue.empty()||!IsWindowEnabled(frame->window))fail("EDITOR_BUSY","Finish pending input or the modal dialog first");
             idle.tick();busy=true;idle.stop();
             try{
-                auto state=snapshot_state(provider);if(state.size()>1024*1024)fail("EDITOR_STATE_LIMIT","State exceeds project limit");
+                auto state=snapshot_state(provider);if(state.size()>maximum_state_bytes)fail("EDITOR_STATE_LIMIT","State exceeds 100 MiB limit");
                 const auto preset=root/"editor.vstpreset";std::error_code ec;fs::remove(preset,ec);
                 {WaveFile f(preset);f.bytes(state.data(),state.size());f.publish();}
                 if(op=="snapshot")response={{"ok",true},{"size",state.size()}};

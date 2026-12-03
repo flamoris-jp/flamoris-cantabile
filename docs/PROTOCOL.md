@@ -227,7 +227,9 @@ events also count toward the export bound. Error codes include `INVALID_REQUEST`
 ## Optional catalog instruments and audio plans (schema 1 extension)
 
 Catalog-backed `instrument` objects use exactly `backend: "vst3"`, a host-managed
-`catalog_id`, and optional embedded standard `state_base64` (up to 1 MiB decoded).
+`catalog_id`, and optional embedded standard `state_base64` (up to 1 MiB decoded)
+or mutually exclusive managed `state_ref` metadata (up to 100 MiB of standard
+state in the private workspace). See [large-state storage](LARGE_STATES.md).
 Legacy opaque instrument objects without a catalog ID remain round-trippable.
 `track.update` accepts `instrument: null` to remove an assignment and state,
 `volume` (linear 0..4), `pan` (-1..1 stereo balance), and optional `render_channel`
