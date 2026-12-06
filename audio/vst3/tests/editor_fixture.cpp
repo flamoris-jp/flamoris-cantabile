@@ -10,6 +10,7 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include <string>
 #include <thread>
 #include <atomic>
@@ -51,7 +52,7 @@ public:
     }
 };
 class Controller;
-class View final:public CPluginView{
+class View final:public CPluginView,public IPlugViewContentScaleSupport{
     Controller& controller;HWND child{},edit{},foreign{},unrelated_private{},popup{},menu{};std::thread secondary;std::atomic<DWORD> secondary_id=0;
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
     static INT_PTR CALLBACK dialog_proc(HWND h,UINT message,WPARAM wp,LPARAM){
@@ -74,6 +75,22 @@ class View final:public CPluginView{
     }
 public:
     explicit View(Controller& c):controller(c){rect={0,0,400,220};}
+    uint32 PLUGIN_API addRef()override{return CPluginView::addRef();}
+    uint32 PLUGIN_API release()override{return CPluginView::release();}
+    tresult PLUGIN_API queryInterface(const TUID iid,void** obj)override{
+        QUERY_INTERFACE(iid,obj,IPlugViewContentScaleSupport::iid,IPlugViewContentScaleSupport)
+        return CPluginView::queryInterface(iid,obj);
+    }
+    tresult PLUGIN_API setContentScaleFactor(ScaleFactor factor)override{
+        if(!child||factor<.5f||factor>8.f)return kResultFalse;
+        SetPropW(child,L"Fixture.Scale.Permille",reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(factor*1000+.5f)));
+        rect={0,0,static_cast<int32>(400*factor),static_cast<int32>(220*factor)};
+        return plugFrame?plugFrame->resizeView(this,&rect):kResultFalse;
+    }
+    tresult PLUGIN_API onSize(ViewRect* size)override{
+        if(child)SetWindowPos(child,nullptr,0,0,size->getWidth(),size->getHeight(),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        return CPluginView::onSize(size);
+    }
     tresult PLUGIN_API isPlatformTypeSupported(FIDString t)override{return std::string(t)==kPlatformTypeHWND?kResultTrue:kResultFalse;}
     tresult PLUGIN_API attached(void* parent,FIDString type)override;
     tresult PLUGIN_API removed()override{
@@ -139,6 +156,14 @@ LRESULT CALLBACK View::proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
     auto self=reinterpret_cast<View*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(self){
+        if(hwnd==self->child&&msg==WM_LBUTTONDOWN){
+            if((wp&MK_LBUTTON)&&(GetKeyState(VK_LBUTTON)&0x8000))SetPropW(hwnd,L"Fixture.ButtonState.Down",reinterpret_cast<HANDLE>(1));
+        }
+        if(hwnd==self->child&&msg==WM_LBUTTONUP){
+            if(!(wp&MK_LBUTTON)&&!(GetKeyState(VK_LBUTTON)&0x8000)&&GetPropW(hwnd,L"Fixture.ButtonState.Down"))
+                SetPropW(hwnd,L"Fixture.ButtonState.Clicked",reinterpret_cast<HANDLE>(1));
+            RemovePropW(hwnd,L"Fixture.ButtonState.Down");
+        }
         if(msg==WM_KEYDOWN&&wp==VK_F11){PostThreadMessageW(self->secondary_id.load(),WM_APP+11,0,0);return 0;}
         if(msg==WM_KEYDOWN&&wp==VK_F12){PostThreadMessageW(self->secondary_id.load(),WM_APP+12,0,0);return 0;}
         if(hwnd==self->menu){

@@ -20,6 +20,8 @@ jobs:
           global-json-file: global.json
       - name: Exact 100 MiB storage and restoration boundaries
         run: dotnet run --project tests/state-store/StateStore.Tests.csproj -c Release
+      - name: Exact editor image-to-client coordinates at 175 percent
+        run: dotnet run --project tests/editor-coordinates/EditorCoordinates.Tests.csproj -c Release
   native:
     strategy:
       matrix:

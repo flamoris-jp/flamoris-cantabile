@@ -10,8 +10,7 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
 {
     private readonly SemaphoreSlim rpc = new(1);
     private readonly Dictionary<string, Frame> frames = new();
-    private sealed record Frame(string Window, string Geometry, int Width, int Height, double ScaleX, double ScaleY,
-        int OriginX, int OriginY, int ClientX, int ClientY);
+    private sealed record Frame(string Window, string Geometry, EditorCoordinates Coordinates);
     private Task<JsonElement>? lifetime;
     private CancellationTokenSource? stop;
     private string? directory, session, track, instrumentDigest;
@@ -157,10 +156,18 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
         var value = Command(new() { ["op"] = "describe", ["diagnostics"] = true }, token).GetAwaiter().GetResult();
         var windows = value.GetProperty("windows").EnumerateArray().Select(w => new {
             window_id = w.GetProperty("window_id").GetString(), kind = w.GetProperty("kind").GetString(),
-            width = w.GetProperty("width").GetInt32(), height = w.GetProperty("height").GetInt32(), enabled = w.GetProperty("enabled").GetBoolean() }).ToArray();
+            width = w.GetProperty("width").GetInt32(), height = w.GetProperty("height").GetInt32(),
+            dpi = w.GetProperty("dpi").GetInt32(), dpi_awareness = w.GetProperty("dpi_awareness").GetInt32(),
+            enabled = w.GetProperty("enabled").GetBoolean() }).ToArray();
+        var scale = value.GetProperty("scaling");
         return JsonSerializer.SerializeToElement(new { session_id = session, track_id = track, windows,
             pending_inputs = value.GetProperty("pending_inputs").GetInt32(), last_input_error = value.GetProperty("last_input_error").GetString(),
             window_access = value.TryGetProperty("window_access",out var access) ? access.GetString() : "scoped",
+            scaling = new { window_dpi = scale.GetProperty("window_dpi").GetInt32(),
+                requested_factor = scale.GetProperty("requested_factor").GetDouble(),
+                content_scale_supported = scale.GetProperty("content_scale_supported").GetBoolean(),
+                content_scale_accepted = scale.GetProperty("content_scale_accepted").GetBoolean(),
+                thread_per_monitor_v2 = scale.GetProperty("thread_per_monitor_v2").GetBoolean() },
             diagnostics = value.TryGetProperty("diagnostics", out var diagnostic) ? ProjectDiagnostics(diagnostic) : (JsonElement?)null });
     }
     internal McpResult Screenshot(string windowId, CancellationToken token)
@@ -175,17 +182,16 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
         var current = Command(new() { ["op"] = "describe" }, token).GetAwaiter().GetResult();
         if (!current.GetProperty("windows").EnumerateArray().Any(w => w.GetProperty("window_id").GetString() == windowId &&
             w.GetProperty("geometry").GetString() == target.GetProperty("geometry").GetString())) throw new McpFault("editor_stale_frame");
-        var meta = result.GetProperty("metadata"); var geometry = meta.GetProperty("geometry"); var roi = meta.GetProperty("roi");
+        var meta = result.GetProperty("metadata");
         byte[] bytes = Convert.FromBase64String(result.GetProperty("image_base64").GetString()!);
         if (bytes.Length > 1024 * 1024 || bytes.Length != meta.GetProperty("byteLength").GetInt32()) throw new McpFault("editor_image_limit");
         string frameId = Guid.NewGuid().ToString("N"); frames.Clear();
-        frames[frameId] = new(windowId, target.GetProperty("geometry").GetString()!, meta.GetProperty("outputWidth").GetInt32(), meta.GetProperty("outputHeight").GetInt32(),
-            meta.GetProperty("scaleX").GetDouble(), meta.GetProperty("scaleY").GetDouble(),
-            geometry.GetProperty("desktopOriginX").GetInt32() + roi.GetProperty("x").GetInt32(),
-            geometry.GetProperty("desktopOriginY").GetInt32() + roi.GetProperty("y").GetInt32(),
-            target.GetProperty("left").GetInt32(), target.GetProperty("top").GetInt32());
+        var coordinates = EditorCoordinates.Create(meta, target.GetProperty("left").GetInt32(), target.GetProperty("top").GetInt32(),
+            target.GetProperty("width").GetInt32(), target.GetProperty("height").GetInt32(), target.GetProperty("dpi").GetInt32());
+        frames[frameId] = new(windowId, target.GetProperty("geometry").GetString()!, coordinates);
         return new(JsonSerializer.SerializeToElement(new { session_id = session, window_id = windowId, frame_id = frameId,
-            width = meta.GetProperty("outputWidth").GetInt32(), height = meta.GetProperty("outputHeight").GetInt32(), coordinates = "image_pixels" }))
+            width = meta.GetProperty("outputWidth").GetInt32(), height = meta.GetProperty("outputHeight").GetInt32(),
+            coordinates = "image_pixels", geometry = coordinates.Diagnostics }))
             { Image = new McpImage(meta.GetProperty("mimeType").GetString()!, bytes) };
     }
     internal JsonElement Input(string frameId, JsonElement actions, CancellationToken token)
@@ -195,10 +201,8 @@ internal sealed class VstEditor(Workspace workspace) : IAsyncDisposable
         var converted = JsonNode.Parse(actions.GetRawText())!.AsArray();
         void Point(JsonNode p)
         {
-            double x = p["x"]!.GetValue<double>(), y = p["y"]!.GetValue<double>();
-            if (!double.IsFinite(x) || !double.IsFinite(y) || x < 0 || y < 0 || x >= frame.Width || y >= frame.Height) throw new McpFault("editor_outside_window");
-            p["x"] = checked((int)Math.Floor(x / frame.ScaleX + frame.OriginX - frame.ClientX));
-            p["y"] = checked((int)Math.Floor(y / frame.ScaleY + frame.OriginY - frame.ClientY));
+            var (x, y) = frame.Coordinates.Map(p["x"]!.GetValue<int>(), p["y"]!.GetValue<int>());
+            p["x"] = x; p["y"] = y;
         }
         foreach (var a in converted)
         {

@@ -169,6 +169,48 @@ vendor-UI rollback is not claimed.
 
 ## Input contract
 
+### High-DPI editor behavior (development, Issue #30)
+
+The worker verifies effective Per-Monitor V2 awareness before loading the VST
+module. It queries the optional `IPlugViewContentScaleSupport` interface after
+attachment and notifies it of the window's actual DPI divided by 96 (1.75 at
+175%). It does not multiply the plug-in's existing view size itself. Unsupported
+or rejected scale notifications are reported, not presented as successful scaling.
+`WM_DPICHANGED` applies the suggested window rectangle, releases pending input,
+invalidates old frames and updates the content scale. Window-frame sizing uses
+the target window's DPI.
+
+`vst_editor_windows` adds per-window `dpi` and `dpi_awareness` (Windows enum:
+0 unaware, 1 system-aware, 2 per-monitor-aware), plus `scaling` with the requested
+factor, interface support/acceptance and effective PMv2 thread status.
+`vst_editor_screenshot` adds bounded `geometry` diagnostics: source/output and
+client dimensions, independent X/Y image scales, client-relative frame offsets
+and DPI. Native handles, window titles and absolute desktop origins remain
+private. Capture DPI must agree with the worker's window DPI.
+
+Image-relative positions map through exact integer source/output ratios into
+physical client pixels. Windows scale is not applied a second time. Title bars
+and other non-client pixels are rejected before input is queued. Every drag point
+uses the same transform. JPEG screenshots keep the selected size (max edge 1600)
+while Capture may lower quality to fit its existing 1 MiB limit; they no longer
+silently reduce dimensions based on picture content. If that byte budget cannot
+be met at the selected size, capture fails explicitly.
+
+Mouse messages now keep the authorized input queue's `GetKeyState` button state
+consistent with down/up message flags. This does not emulate global cursor or
+`GetAsyncKeyState` input. Plugins that require physical input remain outside the
+message-only contract.
+
+Portable tests cover more than two million points across full/shrunken captures,
+175% DPI, independently rounded X/Y scales, negative monitor origins, cropped
+regions and non-client/invalid metadata rejection. The Windows SDK fixture checks
+actual content-scale notification and a control that requires both mouse message
+flags and queue-local button state. These tests do not establish commercial
+EZdrummer acceptance. Workstation retesting at 175% must check text size,
+screenshots and toolbar/menu/panel input separately. The previously verified
+workaround is **View → Song Creator** to open and the panel's **X** to close;
+do not claim the toolbar is fixed until that direct button is retested.
+
 Each action is a closed object with `op`:
 
 | Operation | Other fields |

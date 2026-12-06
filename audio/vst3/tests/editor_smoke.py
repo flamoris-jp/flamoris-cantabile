@@ -86,6 +86,13 @@ def main(worker, plugin):
                 user.FindWindowExW.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_wchar_p,ctypes.c_wchar_p]
                 user.SendMessageW.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_size_t,ctypes.c_void_p]
                 fixture_child=user.FindWindowExW(ctypes.c_void_p(w["handle"]),None,"CantabileEditorFixture",None)
+                user.GetPropW.argtypes=[ctypes.c_void_p,ctypes.c_wchar_p];user.GetPropW.restype=ctypes.c_void_p
+                scale=command("describe")["scaling"]
+                assert scale["thread_per_monitor_v2"] and scale["content_scale_supported"] and scale["content_scale_accepted"], scale
+                assert scale["window_dpi"] == w["dpi"] and scale["requested_factor"] == w["dpi"] / 96, scale
+                assert user.GetPropW(fixture_child,"Fixture.Scale.Permille")==round(w["dpi"] / 96 * 1000), scale
+                input_to(w,[dict(op="click",x=300,y=170,button="left")])
+                assert user.GetPropW(fixture_child,"Fixture.ButtonState.Clicked")==1,command("describe")
                 user.SendMessageW(fixture_child,0x0100,0x7A,ctypes.c_void_p(1))
                 preexisting=wait(lambda: user.FindWindowW("#32770","Scoped fixture file dialog"))
                 assert len(status()["windows"])==1,command("describe")
