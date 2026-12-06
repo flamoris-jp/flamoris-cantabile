@@ -81,6 +81,16 @@ class VisibleVstEditor {
     IPtr<EditorHandler> handler=owned(new EditorHandler);
     EditorIdle idle;
     bool attached=false,closed=false,busy=false;
+    UINT scale_dpi=0;bool scale_supported=false,scale_accepted=false;
+    void update_scale(){
+        if(!attached||!frame||!frame->window||!view)return;
+        auto dpi=GetDpiForWindow(frame->window);
+        if(!dpi||dpi==scale_dpi)return;
+        scale_dpi=dpi; // Publish before the synchronous resizeView callback.
+        FUnknownPtr<IPlugViewContentScaleSupport> support(view);
+        scale_supported=bool(support);scale_accepted=false;
+        if(support)scale_accepted=support->setContentScaleFactor(static_cast<float>(dpi)/96.f)==kResultTrue;
+    }
     std::uint64_t next_window=0,last_sequence=0;
     struct Window { HWND hwnd{}; std::string id; ULONG_PTR identity{}; };
     std::map<HWND,Window> windows;
@@ -102,6 +112,12 @@ class VisibleVstEditor {
         if(msg==WM_NCCREATE){auto c=reinterpret_cast<CREATESTRUCTW*>(lp);SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(c->lpCreateParams));}
         auto self=reinterpret_cast<VisibleVstEditor*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if(self){
+            if(msg==WM_DPICHANGED&&self->attached){
+                self->release();self->input_error="EDITOR_STALE_FRAME";
+                const auto& r=*reinterpret_cast<const RECT*>(lp);
+                SetWindowPos(hwnd,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
+                self->update_scale();return 0;
+            }
             if(msg==WM_CLOSE){self->closed=true;self->release();return 0;}
             if(msg==WM_TIMER){self->pump();return 0;}
         }
@@ -131,7 +147,8 @@ class VisibleVstEditor {
         RECT r{};POINT p{};
         if(!GetClientRect(h,&r)||!ClientToScreen(h,&p))fail("EDITOR_TARGET_LOST","Editor window unavailable");
         int width=r.right-r.left,height=r.bottom-r.top;auto dpi=GetDpiForWindow(h);
-        return {{"left",p.x},{"top",p.y},{"width",width},{"height",height},{"dpi",dpi},{"enabled",IsWindowEnabled(h)!=FALSE},
+        auto awareness=GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h));
+        return {{"left",p.x},{"top",p.y},{"width",width},{"height",height},{"dpi",dpi},{"dpi_awareness",static_cast<int>(awareness)},{"enabled",IsWindowEnabled(h)!=FALSE},
             {"geometry",std::to_string(p.x)+":"+std::to_string(p.y)+":"+std::to_string(width)+":"+std::to_string(height)+":"+std::to_string(dpi)+":"+std::to_string(IsWindowEnabled(h))}};
     }
     static std::string window_class(HWND h){
@@ -204,7 +221,10 @@ class VisibleVstEditor {
         json list=json::array();
         for(const auto& [h,w]:windows){auto v=geometry(h);v["window_id"]=w.id;v["kind"]=h==frame->window?"editor":"popup";
             v["handle"]=static_cast<std::uint64_t>(reinterpret_cast<ULONG_PTR>(h)); list.push_back(v);}
-        json result={{"ok",true},{"windows",list},{"busy",busy},{"pending_inputs",queue.size()},{"last_input_error",input_error},{"window_access","scoped_automatic"}};
+        json result={{"ok",true},{"windows",list},{"busy",busy},{"pending_inputs",queue.size()},{"last_input_error",input_error},{"window_access","scoped_automatic"},
+            {"scaling",{{"window_dpi",scale_dpi},{"requested_factor",static_cast<double>(scale_dpi)/96.0},
+                {"content_scale_supported",scale_supported},{"content_scale_accepted",scale_accepted},
+                {"thread_per_monitor_v2",AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)!=FALSE}}}};
         if(diagnostic)result["diagnostics"]=diagnostics();return result;
     }
     void write(const fs::path& path,const json& data){
@@ -382,6 +402,13 @@ class VisibleVstEditor {
         }
         if(e.message==WM_LBUTTONUP||e.message==WM_RBUTTONUP||e.message==WM_MBUTTONUP)mouse_held.erase(e.message-1);
         if(e.message>=WM_MOUSEFIRST&&e.message<=WM_MOUSELAST){
+            // Some controls consult GetKeyState as well as the message flags.
+            // This is the authorized queue's local keyboard state, never SendInput
+            // or the desktop-wide asynchronous/physical button state.
+            keyboard[VK_LBUTTON]=mouse_held.contains(WM_LBUTTONDOWN)?0x80:0;
+            keyboard[VK_RBUTTON]=mouse_held.contains(WM_RBUTTONDOWN)?0x80:0;
+            keyboard[VK_MBUTTON]=mouse_held.contains(WM_MBUTTONDOWN)?0x80:0;
+            SetKeyboardState(keyboard);
             if(keyboard[VK_SHIFT]&0x80)e.wparam|=MK_SHIFT;if(keyboard[VK_CONTROL]&0x80)e.wparam|=MK_CONTROL;
             if(mouse_held.contains(WM_LBUTTONDOWN))e.wparam|=MK_LBUTTON;
             if(mouse_held.contains(WM_RBUTTONDOWN))e.wparam|=MK_RBUTTON;
@@ -468,6 +495,7 @@ public:
         if(!frame->window)fail("EDITOR_UNAVAILABLE","Editor frame unavailable");
         window_scope=std::make_unique<EditorWindowScope>(frame->window,options.plugin);
         view->setFrame(frame);check(view->attached(frame->window,kPlatformTypeHWND),"Editor attachment failed");attached=true;
+        update_scale();
         ViewRect size;if(view->getSize(&size)==kResultOk)frame->resizeView(view,&size);
         ShowWindow(frame->window,SW_SHOWNOACTIVATE);idle.start();
         write(root/"status.json",describe());SetTimer(frame->window,1,15,nullptr);
@@ -478,7 +506,6 @@ public:
 #endif
 json run_visible_editor(const Options& options,PlugProvider& provider){
 #ifdef _WIN32
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HDESK desktop=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS);
     if(!desktop)fail("EDITOR_DESKTOP_UNAVAILABLE","An interactive desktop is required");CloseDesktop(desktop);
     initialize_for_control(options,provider);

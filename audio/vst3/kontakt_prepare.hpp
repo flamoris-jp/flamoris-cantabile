@@ -53,7 +53,9 @@ public:
     ~KontaktFrame() { FUNKNOWN_DTOR }
     tresult PLUGIN_API resizeView(IPlugView* view, ViewRect* size) override {
         if (!window || !view || !size || size->getWidth() < 1 || size->getHeight() < 1 || size->getWidth() > 4096 || size->getHeight() > 4096) return kInvalidArgument;
-        RECT r{0,0,size->getWidth(),size->getHeight()}; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+        RECT r{0,0,size->getWidth(),size->getHeight()};
+        if(!AdjustWindowRectExForDpi(&r,static_cast<DWORD>(GetWindowLongPtrW(window,GWL_STYLE)),FALSE,
+            static_cast<DWORD>(GetWindowLongPtrW(window,GWL_EXSTYLE)),GetDpiForWindow(window)))return kResultFalse;
         SetWindowPos(window, nullptr, 0, 0, r.right-r.left, r.bottom-r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         return view->onSize(size);
     }

@@ -32,6 +32,7 @@
 #include <thread>
 #include <atomic>
 #include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/base/keycodes.h"
 
 #ifdef _WIN32
@@ -574,7 +575,13 @@ json run(const Options& options) {
     if (options.scripting) request = validate_script(options);
     if (options.kontakt_prepare) request = validate_kontakt_request(options);
 #ifdef _WIN32
-    if(options.editor) SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if(options.editor){
+        // Establish the default before loading vendor code. A repeated declaration
+        // may fail when the desired context is already set; verify the effective one.
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if(!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            fail("EDITOR_DPI_UNAVAILABLE","The editor requires Per-Monitor V2 DPI awareness");
+    }
     struct Com {
         HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         ~Com() { if (SUCCEEDED(result)) CoUninitialize(); }
